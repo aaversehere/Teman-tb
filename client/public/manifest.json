@@ -1,0 +1,17 @@
+{
+  "name": "Teman TB — Sahabat dalam Perjalanan Sehat",
+  "short_name": "Teman TB",
+  "description": "Sahabat dalam perjalanan sehat — Pendamping Pengobatan TB Paru, TPT Keluarga, dan Panel Perawat",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#DDF3ED",
+  "theme_color": "#167D78",
+  "icons": [
+    {
+      "src": "/logo-teman-tb.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
