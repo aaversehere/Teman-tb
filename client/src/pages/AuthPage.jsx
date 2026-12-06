@@ -10,10 +10,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client.js';
 
-const DEFAULT_CLINICS = [
-  { id: 1, name: 'Puskesmas Melati Sehat' },
-  { id: 2, name: 'Klinik Paru Harapan Bunda' },
-];
+const DEFAULT_CLINICS = [{ id: 1, name: 'Puskesmas Karang Setra' }];
 
 export default function AuthPage({ onLogin }) {
   const [roleMode, setRoleMode] = useState('patient'); // patient | staff

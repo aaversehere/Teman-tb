@@ -115,8 +115,8 @@ export default function ConsultationPage({ dashboard }) {
   const activeClinic =
     clinics.find((c) => c.id === Number(selectedClinicId)) ||
     clinics[0] || {
-      name: patient.clinic_name || 'Puskesmas Melati Sehat',
-      staff_name: patient.clinic_staff || 'Petugas TB Puskesmas',
+      name: patient.clinic_name || 'Puskesmas Karang Setra',
+      staff_name: patient.clinic_staff || 'Perawat Poli TB Puskesmas Karang Setra',
       whatsapp_number: patient.clinic_whatsapp || '6281234567890',
       service_hours: patient.clinic_hours || 'Senin - Sabtu, 08:00 - 14:00 WIB',
       address: '',

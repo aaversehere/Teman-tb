@@ -90,13 +90,15 @@ export async function handleWithCloudDb(req, res, createAppFn) {
     }
 
     const db = createDatabase(TMP_DB_FILE);
+    const syncedBuffer = fs.readFileSync(TMP_DB_FILE);
+    const catalogChanged = !existingBuffer || !existingBuffer.equals(syncedBuffer);
     const app = createAppFn(db);
 
     const method = String(req.method || 'GET').toUpperCase();
     const isMutatingMethod =
       method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
     const isMutatingGet = method === 'GET' && String(req.url || '').includes('/ai-consult');
-    const shouldPersist = needsInitialUpload || isMutatingMethod || isMutatingGet;
+    const shouldPersist = needsInitialUpload || catalogChanged || isMutatingMethod || isMutatingGet;
 
     return new Promise((resolve) => {
       let finalized = false;

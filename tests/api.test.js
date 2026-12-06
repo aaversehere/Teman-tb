@@ -36,16 +36,21 @@ test('Fresh database starts 100% clean with zero demo accounts and zero history'
   }
 });
 
-test('Education catalog contains strictly the 3 official MP4 education videos', async () => {
+test('Education catalog contains 3 official MP4 videos plus 6 comprehensive TB reading modules', async () => {
   const { server, baseUrl } = await startTestServer();
   try {
     const res = await fetch(`${baseUrl}/api/education`);
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.equal(data.articles.length, 3);
-    assert.equal(data.articles[0].video_url, '/videos/edukasi-batuk-efektif.mp4');
-    assert.equal(data.articles[1].video_url, '/videos/edukasi-kesehatan-batuk-efektif.mp4');
-    assert.equal(data.articles[2].video_url, '/videos/edukasi-cuci-tangan.mp4');
+    assert.equal(data.articles.length, 9);
+
+    const videoItems = data.articles.filter((a) => Boolean(a.video_url));
+    const readingItems = data.articles.filter((a) => !a.video_url);
+    assert.equal(videoItems.length, 3);
+    assert.equal(readingItems.length, 6);
+    assert.equal(videoItems[0].video_url, '/videos/edukasi-batuk-efektif.mp4');
+    assert.equal(videoItems[1].video_url, '/videos/edukasi-kesehatan-batuk-efektif.mp4');
+    assert.equal(videoItems[2].video_url, '/videos/edukasi-cuci-tangan.mp4');
   } finally {
     server.close();
   }
@@ -208,7 +213,8 @@ test('Vercel serverless handler (api/index.js) serves /api/clinics and normalize
     const res1 = await fetch(`http://127.0.0.1:${port}/api/clinics`);
     assert.equal(res1.status, 200);
     const data1 = await res1.json();
-    assert.equal(data1.clinics.length, 2);
+    assert.equal(data1.clinics.length, 1);
+    assert.equal(data1.clinics[0].name, 'Puskesmas Karang Setra');
 
     // Also test path without /api prefix (in case of rewrite stripping)
     const res2 = await fetch(`http://127.0.0.1:${port}/health`);

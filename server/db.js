@@ -256,29 +256,51 @@ function syncEducationCatalog(db) {
   });
 }
 
-function seedReferenceCatalogs(db) {
-  const clinicCount = db.prepare('SELECT COUNT(*) AS count FROM clinics').get().count;
-  if (clinicCount === 0) {
-    const insertClinic = db.prepare(`
-      INSERT INTO clinics (name, staff_name, whatsapp_number, service_hours, address)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-    insertClinic.run(
-      'Puskesmas Melati Sehat',
-      'Petugas Poli TB Puskesmas',
-      '6281234567890',
-      'Senin - Sabtu, 08:00 - 14:00 WIB',
-      'Jl. Kesehatan No. 12, Kecamatan Melati'
-    );
-    insertClinic.run(
-      'Klinik Paru Harapan Bunda',
-      'Tim Layanan DOTS & TPT',
-      '6285678901234',
-      'Senin - Jumat, 08:00 - 16:00 WIB',
-      'Jl. Sudirman Kav. 45, Kota Harapan'
-    );
-  }
+function syncClinicsCatalog(db) {
+  const targetClinic = {
+    name: 'Puskesmas Karang Setra',
+    staff_name: 'Perawat Poli TB Puskesmas Karang Setra',
+    whatsapp_number: '6281234567890',
+    service_hours: 'Senin - Sabtu, 08:00 - 14:00 WIB',
+    address: 'Wilayah Kerja Puskesmas Karang Setra',
+  };
 
+  const firstClinic = db.prepare('SELECT * FROM clinics ORDER BY id ASC LIMIT 1').get();
+  if (!firstClinic) {
+    db.prepare(
+      `INSERT INTO clinics (name, staff_name, whatsapp_number, service_hours, address)
+       VALUES (?, ?, ?, ?, ?)`
+    ).run(
+      targetClinic.name,
+      targetClinic.staff_name,
+      targetClinic.whatsapp_number,
+      targetClinic.service_hours,
+      targetClinic.address
+    );
+  } else {
+    db.prepare(
+      `UPDATE clinics
+       SET name = ?, staff_name = ?, service_hours = ?, address = ?
+       WHERE id = ?`
+    ).run(
+      targetClinic.name,
+      targetClinic.staff_name,
+      targetClinic.service_hours,
+      targetClinic.address,
+      firstClinic.id
+    );
+
+    // Reassign any user pointing to removed legacy clinics, then remove extra clinics
+    db.prepare('UPDATE users SET clinic_id = ? WHERE clinic_id IS NULL OR clinic_id != ?').run(
+      firstClinic.id,
+      firstClinic.id
+    );
+    db.prepare('DELETE FROM clinics WHERE id != ?').run(firstClinic.id);
+  }
+}
+
+function seedReferenceCatalogs(db) {
+  syncClinicsCatalog(db);
   syncEducationCatalog(db);
 }
 
