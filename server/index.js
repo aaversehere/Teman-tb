@@ -30,24 +30,26 @@ export function createApp(db) {
   app.use('/api/clinics', createClinicsRouter(db));
   app.use('/api/staff', createStaffRouter(db));
 
-  // Serve built client static files in production if client/dist exists
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const distDir = path.resolve(__dirname, '../client/dist');
-  if (fs.existsSync(distDir)) {
-    app.use(
-      express.static(distDir, {
-        setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html')) {
-            res.setHeader('Cache-Control', 'no-store');
-          }
-        },
-      })
-    );
-    app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api')) return next();
-      res.setHeader('Cache-Control', 'no-store');
-      return res.sendFile(path.join(distDir, 'index.html'));
-    });
+  // Serve built client static files in local production mode (on Vercel, CDN serves client/dist directly)
+  if (!process.env.VERCEL) {
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    const distDir = path.resolve(__dirname, '../client/dist');
+    if (fs.existsSync(distDir)) {
+      app.use(
+        express.static(distDir, {
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('index.html')) {
+              res.setHeader('Cache-Control', 'no-store');
+            }
+          },
+        })
+      );
+      app.get('*', (req, res, next) => {
+        if (req.path.startsWith('/api')) return next();
+        res.setHeader('Cache-Control', 'no-store');
+        return res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
   return app;

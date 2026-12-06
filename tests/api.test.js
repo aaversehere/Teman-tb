@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createDatabase } from '../server/db.js';
 import { createApp } from '../server/index.js';
+import vercelHandler from '../api/index.js';
 import { calculateAdherence, getLocalDateStr, shiftDateStr } from '../server/utils/adherence.js';
 
 function startTestServer() {
@@ -196,5 +197,25 @@ test('All patient inputs connect to Nurse Panel, support full nurse control, and
     assert.ok(xlsxBytes.length > 2000);
   } finally {
     server.close();
+  }
+});
+
+test('Vercel serverless handler (api/index.js) serves /api/clinics and normalizes rewritten URLs', async () => {
+  const srv = http.createServer((req, res) => vercelHandler(req, res));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = srv.address();
+    const res1 = await fetch(`http://127.0.0.1:${port}/api/clinics`);
+    assert.equal(res1.status, 200);
+    const data1 = await res1.json();
+    assert.equal(data1.clinics.length, 2);
+
+    // Also test path without /api prefix (in case of rewrite stripping)
+    const res2 = await fetch(`http://127.0.0.1:${port}/health`);
+    assert.equal(res2.status, 200);
+    const data2 = await res2.json();
+    assert.equal(data2.status, 'ok');
+  } finally {
+    srv.close();
   }
 });

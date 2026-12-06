@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client.js';
 
+const DEFAULT_CLINICS = [
+  { id: 1, name: 'Puskesmas Melati Sehat' },
+  { id: 2, name: 'Klinik Paru Harapan Bunda' },
+];
+
 export default function AuthPage({ onLogin }) {
   const [roleMode, setRoleMode] = useState('patient'); // patient | staff
   const [patientMode, setPatientMode] = useState('login'); // login | register
@@ -17,7 +22,7 @@ export default function AuthPage({ onLogin }) {
 
   const [patientLogin, setPatientLogin] = useState({ full_name: '', birth_date: '' });
   const [staffIdentifier, setStaffIdentifier] = useState('');
-  const [clinics, setClinics] = useState([]);
+  const [clinics, setClinics] = useState(DEFAULT_CLINICS);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -287,6 +292,10 @@ export default function AuthPage({ onLogin }) {
               <button type="submit" className="btn btn-primary" disabled={loading}>
                 {loading ? 'Memproses...' : 'Masuk ke Beranda Teman TB'}
               </button>
+
+              <div className="muted" style={{ fontSize: '0.78rem', textAlign: 'center', marginTop: 12 }}>
+                Belum memiliki akun pasien? Klik tombol <strong>Daftar Baru</strong> di atas terlebih dahulu.
+              </div>
             </form>
           )}
 
@@ -420,8 +429,12 @@ export default function AuthPage({ onLogin }) {
               </div>
 
               <button type="submit" className="btn btn-primary" disabled={loading}>
-                {loading ? 'Memverifikasi...' : 'Masuk Dashboard Petugas'}
+                {loading ? 'Memverifikasi...' : 'Masuk Dashboard Perawat'}
               </button>
+
+              <div className="muted" style={{ fontSize: '0.78rem', textAlign: 'center', marginTop: 12 }}>
+                Belum memiliki akun perawat terdaftar? Klik tombol <strong>Daftar Perawat</strong> di atas terlebih dahulu.
+              </div>
             </form>
           )}
 
