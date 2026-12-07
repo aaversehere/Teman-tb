@@ -65,7 +65,7 @@ export function createDatabase(dbFilePath) {
     CREATE TABLE IF NOT EXISTS ai_consultations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      sender TEXT NOT NULL CHECK(sender IN ('user', 'assistant')),
+      sender TEXT NOT NULL CHECK(sender IN ('user', 'assistant', 'staff')),
       message TEXT NOT NULL,
       urgency TEXT NOT NULL DEFAULT 'normal' CHECK(urgency IN ('normal', 'attention', 'urgent')),
       created_at TEXT NOT NULL
@@ -123,9 +123,44 @@ export function createDatabase(dbFilePath) {
   `);
 
   ensureUserColumns(db);
+  ensureAiConsultationsSchema(db);
   ensureEducationColumns(db);
   seedReferenceCatalogs(db);
   return db;
+}
+
+function ensureAiConsultationsSchema(db) {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ai_consultations'")
+    .get();
+  if (!row?.sql || row.sql.includes("'staff'")) {
+    return;
+  }
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.exec(`
+      CREATE TABLE ai_consultations_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        sender TEXT NOT NULL CHECK(sender IN ('user', 'assistant', 'staff')),
+        message TEXT NOT NULL,
+        urgency TEXT NOT NULL DEFAULT 'normal' CHECK(urgency IN ('normal', 'attention', 'urgent')),
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO ai_consultations_new (id, patient_id, sender, message, urgency, created_at)
+      SELECT id, patient_id, sender, message, urgency, created_at FROM ai_consultations;
+      DROP TABLE ai_consultations;
+      ALTER TABLE ai_consultations_new RENAME TO ai_consultations;
+      COMMIT;
+    `);
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
 }
 
 function ensureUserColumns(db) {

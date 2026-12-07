@@ -168,7 +168,7 @@ export default function AuthPage({ onLogin }) {
               <Activity size={18} /> Integrasi Petugas Faskes
             </div>
             <div style={{ fontSize: '0.82rem', opacity: 0.9, lineHeight: 1.45 }}>
-              Pemantauan gejala, konsultasi AI/WhatsApp, dan evaluasi pemeriksaan oleh petugas.
+              Pemantauan gejala, konsultasi Chatbot AI interaktif, dan evaluasi pemeriksaan oleh petugas.
             </div>
           </div>
         </div>
@@ -323,7 +323,7 @@ export default function AuthPage({ onLogin }) {
               </div>
 
               <div className="field">
-                <label htmlFor="reg-phone">Nomor WhatsApp / HP</label>
+                <label htmlFor="reg-phone">Nomor HP / Telepon</label>
                 <input
                   id="reg-phone"
                   className="input"
@@ -464,7 +464,7 @@ export default function AuthPage({ onLogin }) {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div className="field">
-                  <label htmlFor="staff-reg-phone">Nomor WhatsApp</label>
+                  <label htmlFor="staff-reg-phone">Nomor HP / Telepon</label>
                   <input
                     id="staff-reg-phone"
                     className="input"

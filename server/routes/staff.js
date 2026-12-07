@@ -374,6 +374,35 @@ export function createStaffRouter(db) {
     return res.json(snapshot);
   });
 
+  // Nurse sends a clinical guidance / follow-up message directly into patient's AI Chatbot room
+  router.post('/patients/:patientId/consultations', (req, res) => {
+    const patient = db
+      .prepare("SELECT id FROM users WHERE id = ? AND role = 'patient'")
+      .get(Number(req.params.patientId));
+
+    if (!patient) {
+      return res.status(404).json({ error: 'Pasien tidak ditemukan.' });
+    }
+
+    const messageText = String(req.body?.message || '').trim();
+    const staffName = String(req.body?.staff_name || 'Perawat Pendamping').trim();
+    const urgencyRaw = String(req.body?.urgency || 'normal').trim();
+    const urgency = ['normal', 'attention', 'urgent'].includes(urgencyRaw) ? urgencyRaw : 'normal';
+
+    if (!messageText) {
+      return res.status(400).json({ error: 'Isi pesan arahan perawat tidak boleh kosong.' });
+    }
+
+    const formatted = `**Arahan ${staffName}:**\n${messageText}`;
+    db.prepare(
+      `INSERT INTO ai_consultations (patient_id, sender, message, urgency, created_at)
+       VALUES (?, 'staff', ?, ?, ?)`
+    ).run(patient.id, formatted, urgency, new Date().toISOString());
+
+    const snapshot = buildPatientSnapshot(db, patient.id);
+    return res.status(201).json(snapshot);
+  });
+
   // Nurse clears consultation history for a patient if needed
   router.delete('/patients/:patientId/consultations', (req, res) => {
     const patient = db

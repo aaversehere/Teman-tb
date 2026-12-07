@@ -168,6 +168,12 @@ export const api = {
       method: 'DELETE',
     }),
 
+  staffSendConsultationNote: (patientId, payload) =>
+    apiFetch(`/api/staff/patients/${patientId}/consultations`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   staffClearConsultations: (patientId) =>
     apiFetch(`/api/staff/patients/${patientId}/consultations`, {
       method: 'DELETE',

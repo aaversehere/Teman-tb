@@ -225,3 +225,74 @@ test('Vercel serverless handler (api/index.js) serves /api/clinics and normalize
     srv.close();
   }
 });
+
+test('AI Chatbot replaces WhatsApp consultation completely and supports direct nurse guidance messages', async () => {
+  const { server, baseUrl } = await startTestServer();
+  try {
+    const today = getLocalDateStr();
+    const regPatient = await fetch(`${baseUrl}/api/auth/register-patient`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        full_name: 'Budi Santoso',
+        birth_date: '1995-05-12',
+        phone: '081234567899',
+        treatment_start_date: shiftDateStr(today, -5),
+        reminder_time: '07:00',
+      }),
+    });
+    assert.equal(regPatient.status, 201);
+    const { user: patient } = await regPatient.json();
+
+    // 1. Welcome message initializes cleanly with zero WhatsApp mentions
+    const initRes = await fetch(`${baseUrl}/api/patient/${patient.id}/ai-consult`);
+    assert.equal(initRes.status, 200);
+    const initData = await initRes.json();
+    assert.equal(initData.messages.length, 1);
+    assert.ok(!/whatsapp/i.test(initData.messages[0].message));
+
+    // 2. Ask normal, attention, and urgent questions -> zero WhatsApp mentions
+    const prompts = [
+      { text: 'Apa penyebab TB Paru dan apakah menular lewat alat makan?', expectedUrgency: 'normal' },
+      { text: 'Saya terlupa minum obat hari ini, harus bagaimana?', expectedUrgency: 'attention' },
+      { text: 'Mata saya menguning dan batuk darah', expectedUrgency: 'urgent' },
+    ];
+
+    for (const item of prompts) {
+      const askRes = await fetch(`${baseUrl}/api/patient/${patient.id}/ai-consult`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: item.text }),
+      });
+      assert.equal(askRes.status, 201);
+      const askData = await askRes.json();
+      assert.equal(askData.reply.urgency, item.expectedUrgency);
+      assert.ok(
+        !/whatsapp|wa\.me/i.test(askData.reply.message),
+        `Expected zero WhatsApp references in reply: ${askData.reply.message}`
+      );
+    }
+
+    // 3. Nurse sends a follow-up guidance message directly into the patient's Chatbot AI room
+    const nurseReplyRes = await fetch(`${baseUrl}/api/staff/patients/${patient.id}/consultations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Segera datang ke Poli TB Puskesmas Karang Setra pagi ini untuk evaluasi dokter.',
+        staff_name: 'Ns. Siti',
+        urgency: 'urgent',
+      }),
+    });
+    assert.equal(nurseReplyRes.status, 201);
+    const updatedSnap = await nurseReplyRes.json();
+    const staffMessages = updatedSnap.aiConsultations.filter((m) => m.sender === 'staff');
+    assert.equal(staffMessages.length, 1);
+    assert.match(staffMessages[0].message, /Ns\. Siti/);
+
+    // 4. Patient sees nurse's message in their Chatbot AI conversation
+    const finalChat = await (await fetch(`${baseUrl}/api/patient/${patient.id}/ai-consult`)).json();
+    assert.ok(finalChat.messages.some((m) => m.sender === 'staff'));
+  } finally {
+    server.close();
+  }
+});

@@ -1,4 +1,4 @@
-import { Activity, BellRing, BookOpen, Home, MessageCircle, ShieldPlus } from 'lucide-react';
+import { Activity, BellRing, BookOpen, Bot, Home, ShieldPlus } from 'lucide-react';
 
 export const NAV_ITEMS = [
   { id: 'home', label: 'Beranda', fullLabel: 'Beranda Utama', icon: Home },
@@ -6,7 +6,7 @@ export const NAV_ITEMS = [
   { id: 'tpt', label: 'TPT', fullLabel: 'TPT Keluarga', icon: ShieldPlus },
   { id: 'education', label: 'Edukasi', fullLabel: 'Video & Edukasi TB', icon: BookOpen },
   { id: 'monitoring', label: 'Pantau', fullLabel: 'Pemantauan Gejala', icon: Activity },
-  { id: 'consultation', label: 'Konsultasi', fullLabel: 'Konsultasi AI & Faskes', icon: MessageCircle },
+  { id: 'consultation', label: 'Chatbot AI', fullLabel: 'Konsultasi Chatbot AI', icon: Bot },
 ];
 
 export default function BottomNav({ activeTab, onChange }) {

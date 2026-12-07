@@ -2,10 +2,10 @@ import {
   Activity,
   BellRing,
   BookOpen,
+  Bot,
   CheckCircle2,
   Clock,
   Flame,
-  MessageCircle,
   Pill,
   ShieldPlus,
   Sparkles,
@@ -176,12 +176,12 @@ export default function HomePage({ dashboard, onNavigate, onTakeMedication, taki
 
         <button type="button" className="quick-tile" onClick={() => onNavigate('consultation')}>
           <span className="quick-tile-icon">
-            <MessageCircle size={20} />
+            <Bot size={20} />
           </span>
           <div>
-            <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Konsultasi</div>
+            <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Chatbot AI</div>
             <div className="muted" style={{ fontSize: '0.76rem' }}>
-              AI & WhatsApp Faskes
+              Asisten Konsultasi TB
             </div>
           </div>
         </button>

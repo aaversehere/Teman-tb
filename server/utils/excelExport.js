@@ -471,7 +471,7 @@ export function generateTemanTbExcelBuffer(db, patientId = null) {
       ];
     });
 
-  // Sheet 6: Riwayat Konsultasi Pasien
+  // Sheet 6: Riwayat Konsultasi Chatbot AI Pasien
   const sheet6Rows = consultations
     .filter((c) => patientMap.has(c.patient_id))
     .map((c) => {
@@ -482,10 +482,16 @@ export function generateTemanTbExcelBuffer(db, patientId = null) {
           : c.urgency === 'attention'
           ? 'Perlu Perhatian'
           : 'Normal';
+      const senderLabel =
+        c.sender === 'user'
+          ? 'Pasien'
+          : c.sender === 'staff'
+          ? 'Perawat Pendamping'
+          : 'Chatbot AI';
       return [
         p.full_name,
         c.created_at,
-        c.sender === 'user' ? 'Pasien' : 'Asisten AI',
+        senderLabel,
         urgencyLabel,
         c.message,
       ];
@@ -498,7 +504,7 @@ export function generateTemanTbExcelBuffer(db, patientId = null) {
         'ID Pasien',
         'Nama Lengkap Pasien',
         'Tanggal Lahir',
-        'No. WhatsApp / HP',
+        'No. HP / Telepon',
         'Fasilitas Kesehatan',
         'Fase Pengobatan',
         'Tgl Mulai OAT',

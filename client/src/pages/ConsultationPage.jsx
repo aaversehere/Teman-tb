@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Bot,
   Building2,
+  CheckCircle2,
+  ClipboardPlus,
   Clock,
-  Copy,
-  ExternalLink,
-  MessageCircle,
   RotateCcw,
   Send,
+  ShieldPlus,
   Sparkles,
+  Stethoscope,
   UserCheck,
 } from 'lucide-react';
 import { api } from '../api/client.js';
@@ -23,6 +25,44 @@ const QUICK_PROMPTS = [
   'Kapan tanda bahaya harus ke Puskesmas?',
 ];
 
+const AI_CONSULTATION_TOPICS = [
+  {
+    title: 'Efek Samping Obat OAT',
+    desc: 'Urin kemerahan, mual, kesemutan, atau nyeri sendi',
+    prompt: 'Urin kemerahan, mual, atau kesemutan saat minum OAT, bagaimana cara mengatasinya?',
+  },
+  {
+    title: 'Lupa / Terlewat Minum Obat',
+    desc: 'Panduan aman bila terlambat minum dosis harian',
+    prompt: 'Saya terlupa atau terlambat minum obat TB hari ini, apa yang harus saya lakukan?',
+  },
+  {
+    title: 'Pemeriksaan & TPT Keluarga',
+    desc: 'Aturan skrining serumah & regimen TPT (3HP/3HR/6H)',
+    prompt: 'Bagaimana aturan pemeriksaan dan pemberian TPT untuk anggota keluarga serumah?',
+  },
+  {
+    title: 'Keluhan Batuk, Demam & Tanda Bahaya',
+    desc: 'Batuk efektif, demam, dan deteksi gejala darurat',
+    prompt: 'Bagaimana mengatasi batuk berdahak serta kapan tanda bahaya harus segera ke Puskesmas?',
+  },
+  {
+    title: 'Jadwal Kontrol & Cek Dahak',
+    desc: 'Waktu ambil OAT & evaluasi dahak bulan ke-2, 5, 6',
+    prompt: 'Kapan jadwal pengambilan obat dan pemeriksaan ulang dahak di Puskesmas Karang Setra?',
+  },
+  {
+    title: 'Nutrisi & Pantangan TB',
+    desc: 'Makanan tinggi protein pemulih paru & larangan rokok',
+    prompt: 'Makanan apa yang mempercepat kesembuhan TB Paru dan apa saja pantangannya?',
+  },
+  {
+    title: 'Pengertian & Penularan TB',
+    desc: 'Fakta medis bakteri TB, penularan udara vs mitos',
+    prompt: 'Apa penyebab TB Paru, bagaimana cara penularannya, dan apakah bisa sembuh total?',
+  },
+];
+
 function renderFormattedText(text) {
   const parts = String(text || '').split(/(\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
@@ -33,28 +73,29 @@ function renderFormattedText(text) {
   });
 }
 
-export default function ConsultationPage({ dashboard }) {
-  const { patient, adherence } = dashboard;
-  const [mode, setMode] = useState('ai'); // ai | whatsapp
+function formatChatTime(isoStr) {
+  if (!isoStr) return '';
+  try {
+    return new Date(isoStr).toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
 
-  // AI chat state
+export default function ConsultationPage({ dashboard, onNavigate, onRefresh }) {
+  const { patient, adherence, tptSummary } = dashboard;
+
   const [aiMessages, setAiMessages] = useState([]);
   const [aiInput, setAiInput] = useState('');
   const [aiLoading, setAiLoading] = useState(true);
   const [aiSending, setAiSending] = useState(false);
   const [aiError, setAiError] = useState('');
+  const [reportedMsgIds, setReportedMsgIds] = useState({});
+  const [reportingId, setReportingId] = useState(null);
   const chatEndRef = useRef(null);
-
-  // WhatsApp clinic state
-  const [clinics, setClinics] = useState([]);
-  const [selectedClinicId, setSelectedClinicId] = useState(patient.clinic_id || 1);
-  const [topic, setTopic] = useState('Konsultasi Efek Samping Obat');
-  const [message, setMessage] = useState('');
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    api.getClinics().then((d) => setClinics(d.clinics || [])).catch(() => {});
-  }, []);
 
   useEffect(() => {
     setAiLoading(true);
@@ -67,10 +108,8 @@ export default function ConsultationPage({ dashboard }) {
   }, [patient.id]);
 
   useEffect(() => {
-    if (mode === 'ai') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [aiMessages, mode]);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [aiMessages, aiSending]);
 
   async function handleSendAi(textToSend) {
     const clean = String(textToSend ?? aiInput).trim();
@@ -84,6 +123,7 @@ export default function ConsultationPage({ dashboard }) {
     try {
       const data = await api.sendAiConsultMessage(patient.id, clean);
       setAiMessages(data.messages || []);
+      onRefresh?.();
     } catch (err) {
       setAiError(err.message);
     } finally {
@@ -97,6 +137,8 @@ export default function ConsultationPage({ dashboard }) {
     try {
       const data = await api.resetAiConsultMessages(patient.id);
       setAiMessages(data.messages || []);
+      setReportedMsgIds({});
+      onRefresh?.();
     } catch (err) {
       setAiError(err.message);
     } finally {
@@ -104,182 +146,215 @@ export default function ConsultationPage({ dashboard }) {
     }
   }
 
-  function escalateToWhatsapp(prefillNote = '') {
-    if (prefillNote) {
-      setTopic('Konsultasi Efek Samping Obat');
-      setMessage(prefillNote);
-    }
-    setMode('whatsapp');
-  }
-
-  const activeClinic =
-    clinics.find((c) => c.id === Number(selectedClinicId)) ||
-    clinics[0] || {
-      name: patient.clinic_name || 'Puskesmas Karang Setra',
-      staff_name: patient.clinic_staff || 'Perawat Poli TB Puskesmas Karang Setra',
-      whatsapp_number: patient.clinic_whatsapp || '6281234567890',
-      service_hours: patient.clinic_hours || 'Senin - Sabtu, 08:00 - 14:00 WIB',
-      address: '',
-    };
-
-  const formattedText = [
-    `Halo ${activeClinic.staff_name} (${activeClinic.name}),`,
-    `Saya pasien Teman TB:`,
-    `• Nama: ${patient.full_name}`,
-    `• Tanggal Lahir: ${patient.birth_date || '-'}`,
-    `• Fase: ${patient.treatment_phase === 'lanjutan' ? 'Fase Lanjutan' : 'Fase Intensif'}`,
-    `• Kepatuhan saat ini: ${adherence.percentage}% (${adherence.takenCount}/${adherence.elapsedDays} hari)`,
-    `• Topik: ${topic}`,
-    message ? `• Keluhan/Pertanyaan: ${message}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const waUrl = `https://wa.me/${activeClinic.whatsapp_number}?text=${encodeURIComponent(formattedText)}`;
-
-  async function handleCopy() {
+  async function handleReportToNursePanel(msgId, userComplaint, urgency) {
+    if (reportingId || reportedMsgIds[msgId]) return;
+    setReportingId(msgId);
+    setAiError('');
     try {
-      await navigator.clipboard.writeText(formattedText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore clipboard errors in restricted browsers
+      const textLower = String(userComplaint || '').toLowerCase();
+      let coughStatus = 'Masih batuk';
+      if (textLower.includes('darah')) coughStatus = 'Batuk berdarah';
+      else if (!textLower.includes('batuk')) coughStatus = 'Berkurang';
+
+      let sideEffect = 'Keluhan dilaporkan via Chatbot AI';
+      if (textLower.includes('kuning')) sideEffect = 'Mata/kulit kuning (segera konsul)';
+      else if (textLower.includes('mual') || textLower.includes('muntah')) sideEffect = 'Mual ringan';
+      else if (textLower.includes('kesemutan')) sideEffect = 'Kesemutan';
+
+      await api.submitSymptom(patient.id, {
+        cough_status: coughStatus,
+        fever_status: textLower.includes('demam') ? 'Demam tinggi' : 'Tidak demam',
+        weight_kg: null,
+        side_effects: sideEffect,
+        notes: `[Laporan Chatbot AI - ${urgency === 'urgent' ? 'DARURAT' : 'Perlu Perhatian'}] ${
+          userComplaint || 'Pasien membutuhkan tindak lanjut keluhan OAT'
+        }`,
+      });
+
+      setReportedMsgIds((prev) => ({ ...prev, [msgId]: true }));
+      onRefresh?.();
+    } catch (err) {
+      setAiError(err.message);
+    } finally {
+      setReportingId(null);
     }
   }
+
+  const clinicName = patient.clinic_name || 'Puskesmas Karang Setra';
+  const clinicStaff = patient.clinic_staff || 'Perawat Poli TB Puskesmas Karang Setra';
+  const clinicHours = patient.clinic_hours || 'Senin - Sabtu, 08:00 - 14:00 WIB';
+  const tptTotal = tptSummary?.totalMembers || 0;
+  const tptActive = tptSummary?.receivingTptCount || 0;
 
   return (
     <div className="content">
-      <div className="card" style={{ padding: 12 }}>
-        <div className="segmented">
-          <button
-            type="button"
-            className={mode === 'ai' ? 'active' : ''}
-            onClick={() => setMode('ai')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <Bot size={16} /> Asisten AI
-          </button>
-          <button
-            type="button"
-            className={mode === 'whatsapp' ? 'active' : ''}
-            onClick={() => setMode('whatsapp')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <MessageCircle size={16} /> WhatsApp Petugas
-          </button>
-        </div>
-      </div>
+      <div className="chatbot-grid">
+        {/* KOLOM UTAMA: RUANG KONSULTASI CHATBOT AI TEMAN TB */}
+        <div className="card chatbot-main-card">
+          <div className="chatbot-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+              <div className="chatbot-hero-avatar">
+                <Bot size={22} />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h2 className="card-title" style={{ margin: 0 }}>
+                    Chatbot AI Teman TB
+                  </h2>
+                  <span className="chatbot-online-pill">
+                    <span className="chatbot-online-dot" /> Online 24 Jam
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: '0.78rem', marginTop: 2 }}>
+                  Asisten klinis pintar TB Paru & TPT · Terhubung otomatis ke Panel Perawat{' '}
+                  {clinicName}
+                </div>
+              </div>
+            </div>
 
-      {mode === 'ai' ? (
-        <div className="card">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 6,
-            }}
-          >
-            <h2 className="card-title" style={{ margin: 0 }}>
-              <Bot size={19} color="#167D78" /> Konsultasi Asisten AI
-            </h2>
             <button
               type="button"
               className="filter-chip"
               onClick={handleResetAi}
               disabled={aiSending || aiLoading}
               title="Mulai percakapan baru"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 12px' }}
             >
-              <RotateCcw size={13} /> Reset
+              <RotateCcw size={13} /> Percakapan Baru
             </button>
           </div>
-          <p className="muted" style={{ margin: '0 0 10px', fontSize: '0.82rem' }}>
-            Tanyakan seputar efek samping obat OAT, lupa minum obat, TPT keluarga, etika batuk,
-            atau progres pengobatan Anda. Untuk tanda bahaya berat, segera hubungi petugas
-            Puskesmas.
-          </p>
 
           {aiError && <div className="alert-error">{aiError}</div>}
 
           <div className="ai-chat-list">
             {aiLoading ? (
-              <div className="muted">Menyiapkan Asisten AI Teman TB...</div>
+              <div className="muted" style={{ padding: 12 }}>
+                Menyiapkan Chatbot AI Teman TB...
+              </div>
             ) : (
               aiMessages.map((msg, idx) => {
                 const isUser = msg.sender === 'user';
+                const isStaff = msg.sender === 'staff';
                 const prevUserMsg =
                   idx > 0 && aiMessages[idx - 1]?.sender === 'user'
                     ? aiMessages[idx - 1].message
                     : '';
+                const isReported = Boolean(reportedMsgIds[msg.id]);
+
                 return (
-                  <div key={msg.id} className={`ai-bubble-row ${isUser ? 'user' : 'assistant'}`}>
+                  <div
+                    key={msg.id}
+                    className={`ai-bubble-row ${isUser ? 'user' : isStaff ? 'staff' : 'assistant'}`}
+                  >
                     {!isUser && (
-                      <div className="ai-avatar">
-                        <Sparkles size={15} />
+                      <div className={`ai-avatar ${isStaff ? 'staff' : ''}`}>
+                        {isStaff ? <Stethoscope size={15} /> : <Sparkles size={15} />}
                       </div>
                     )}
+
                     <div
                       className={`ai-bubble ${
-                        isUser ? 'user' : `assistant ${msg.urgency || 'normal'}`
+                        isUser
+                          ? 'user'
+                          : isStaff
+                          ? 'staff'
+                          : `assistant ${msg.urgency || 'normal'}`
                       }`}
                     >
-                      {!isUser && msg.urgency === 'urgent' && (
-                        <div
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            color: '#be123c',
-                            fontWeight: 800,
-                            fontSize: '0.76rem',
-                            marginBottom: 6,
-                          }}
-                        >
-                          <AlertTriangle size={14} /> PERLU PENANGANAN PETUGAS SEGERA
+                      {isStaff && (
+                        <div className="chatbot-sender-tag staff">
+                          <UserCheck size={13} /> Tindak Lanjut Perawat Puskesmas
                         </div>
                       )}
+
+                      {!isUser && !isStaff && msg.urgency === 'urgent' && (
+                        <div className="chatbot-sender-tag urgent">
+                          <AlertTriangle size={14} /> TANDA BAHAYA · TERPANTAU DI PANEL PERAWAT
+                        </div>
+                      )}
+
+                      {!isUser && !isStaff && msg.urgency === 'attention' && (
+                        <div className="chatbot-sender-tag attention">
+                          <Activity size={13} /> Perlu Perhatian & Evaluasi Keluhan
+                        </div>
+                      )}
+
                       <div>{renderFormattedText(msg.message)}</div>
-                      {!isUser && (msg.urgency === 'urgent' || msg.urgency === 'attention') && (
-                        <button
-                          type="button"
-                          className="btn btn-whatsapp"
-                          style={{ marginTop: 10, padding: '8px 12px', fontSize: '0.8rem' }}
-                          onClick={() => escalateToWhatsapp(prevUserMsg)}
+
+                      {!isUser && !isStaff && (msg.urgency === 'urgent' || msg.urgency === 'attention') && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: 8,
+                            marginTop: 10,
+                          }}
                         >
-                          <MessageCircle size={15} /> Lanjut Konsultasi ke WhatsApp Petugas
-                        </button>
+                          {isReported ? (
+                            <span
+                              className="badge badge-excellent"
+                              style={{ padding: '6px 10px', fontSize: '0.76rem' }}
+                            >
+                              <CheckCircle2 size={14} /> Keluhan Tercatat di Panel Perawat
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ width: 'auto' }}
+                              disabled={reportingId === msg.id}
+                              onClick={() =>
+                                handleReportToNursePanel(msg.id, prevUserMsg, msg.urgency)
+                              }
+                            >
+                              <ClipboardPlus size={14} />
+                              {reportingId === msg.id
+                                ? 'Mengirim ke Perawat...'
+                                : 'Laporkan Keluhan ke Panel Perawat'}
+                            </button>
+                          )}
+
+                          {onNavigate && (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ width: 'auto' }}
+                              onClick={() => onNavigate('monitoring')}
+                            >
+                              <Activity size={13} /> Buka Pemantauan Gejala
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {msg.created_at && (
+                        <div className={`ai-bubble-time ${isUser ? 'user' : ''}`}>
+                          {isUser ? 'Anda' : isStaff ? 'Perawat' : 'Chatbot AI'} ·{' '}
+                          {formatChatTime(msg.created_at)}
+                        </div>
                       )}
                     </div>
                   </div>
                 );
               })
             )}
+
             {aiSending && (
               <div className="ai-bubble-row assistant">
                 <div className="ai-avatar">
                   <Sparkles size={15} />
                 </div>
-                <div className="ai-bubble assistant muted">Asisten AI sedang mengetik jawaban...</div>
+                <div className="ai-bubble assistant muted">
+                  Chatbot AI sedang menganalisis pertanyaan & data pengobatan Anda...
+                </div>
               </div>
             )}
             <div ref={chatEndRef} />
           </div>
 
           <div style={{ marginTop: 10 }}>
-            <div className="muted" style={{ fontSize: '0.74rem', fontWeight: 700, marginBottom: 6 }}>
-              Pertanyaan Cepat:
+            <div className="muted" style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: 6 }}>
+              Pertanyaan Cepat Chatbot AI:
             </div>
             <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 4 }}>
               {QUICK_PROMPTS.map((prompt) => (
@@ -288,7 +363,7 @@ export default function ConsultationPage({ dashboard }) {
                   type="button"
                   className="filter-chip"
                   disabled={aiSending}
-                  style={{ whiteSpace: 'nowrap', fontSize: '0.74rem' }}
+                  style={{ whiteSpace: 'nowrap', fontSize: '0.75rem' }}
                   onClick={() => handleSendAi(prompt)}
                 >
                   {prompt}
@@ -306,7 +381,7 @@ export default function ConsultationPage({ dashboard }) {
           >
             <input
               className="input"
-              placeholder="Tulis keluhan atau pertanyaan Anda..."
+              placeholder="Ketik pertanyaan atau keluhan Anda ke Chatbot AI..."
               value={aiInput}
               onChange={(e) => setAiInput(e.target.value)}
               disabled={aiSending}
@@ -314,144 +389,103 @@ export default function ConsultationPage({ dashboard }) {
             <button
               type="submit"
               className="btn btn-primary"
-              style={{ width: 'auto', padding: '0 16px' }}
+              style={{ width: 'auto', padding: '0 18px' }}
               disabled={aiSending || !aiInput.trim()}
-              aria-label="Kirim pertanyaan ke AI"
+              aria-label="Kirim pesan ke Chatbot AI"
             >
-              <Send size={17} />
+              <Send size={17} /> Kirim
             </button>
           </form>
         </div>
-      ) : (
-        <div className="page-grid-2">
-          <div className="card">
-            <h2 className="card-title">
-              <MessageCircle size={19} color="#16a34a" /> Konsultasi Petugas & Puskesmas
-            </h2>
-            <p className="muted" style={{ marginTop: 0 }}>
-              Terhubung langsung dengan petugas TB di Puskesmas/Faskes melalui WhatsApp dengan
-              ringkasan data pengobatan Anda otomatis terlampir.
+
+        {/* KOLOM PENDAMPING: TOPIK KONSULTASI AI & KONTEKS PENGOBATAN AKTIF */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="card" style={{ marginBottom: 0 }}>
+            <h3 className="card-title" style={{ marginBottom: 4 }}>
+              <Sparkles size={18} color="#167D78" /> Pilih Topik Konsultasi AI
+            </h3>
+            <p className="muted" style={{ margin: '0 0 12px', fontSize: '0.8rem' }}>
+              Klik salah satu topik di bawah untuk langsung berkonsultasi dengan Chatbot AI sesuai
+              kondisi pengobatan Anda:
             </p>
 
-            {clinics.length > 0 && (
-              <div className="field">
-                <label htmlFor="clinic-select">Pilih Fasilitas Kesehatan</label>
-                <select
-                  id="clinic-select"
-                  className="select"
-                  value={selectedClinicId}
-                  onChange={(e) => setSelectedClinicId(Number(e.target.value))}
+            <div className="ai-topic-list">
+              {AI_CONSULTATION_TOPICS.map((item) => (
+                <button
+                  key={item.title}
+                  type="button"
+                  className="ai-topic-btn"
+                  disabled={aiSending}
+                  onClick={() => handleSendAi(item.prompt)}
                 >
-                  {clinics.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div
-              style={{
-                background: '#DDF3ED',
-                border: '1px solid #42B8A5',
-                borderRadius: 14,
-                padding: 14,
-              }}
-            >
-              <div
-                style={{
-                  fontWeight: 700,
-                  fontSize: '0.95rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  color: '#167D78',
-                }}
-              >
-                <Building2 size={17} color="#167D78" /> {activeClinic.name}
-              </div>
-              <div
-                className="muted"
-                style={{
-                  fontSize: '0.84rem',
-                  marginTop: 6,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                }}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <UserCheck size={14} /> Petugas: {activeClinic.staff_name}
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Clock size={14} /> Jam layanan: {activeClinic.service_hours}
-                </span>
-                {activeClinic.address && <span>Alamat: {activeClinic.address}</span>}
-              </div>
+                  <div className="ai-topic-title">{item.title}</div>
+                  <div className="ai-topic-desc">{item.desc}</div>
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="card">
-            <h3 className="card-title">Buat Pesan Konsultasi WhatsApp</h3>
-
-            <div className="field">
-              <label htmlFor="consult-topic">Topik Konsultasi</label>
-              <select
-                id="consult-topic"
-                className="select"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-              >
-                <option value="Konsultasi Efek Samping Obat">Konsultasi Efek Samping Obat</option>
-                <option value="Pemeriksaan & TPT Anggota Keluarga">
-                  Pemeriksaan & TPT Anggota Keluarga
-                </option>
-                <option value="Jadwal Pengambilan Obat OAT">Jadwal Pengambilan Obat OAT</option>
-                <option value="Keluhan Batuk / Demam / Sesak">Keluhan Batuk / Demam / Sesak</option>
-                <option value="Terlewat Minum Obat">Terlewat Minum Obat</option>
-                <option value="Pertanyaan Umum Pengobatan TB">Pertanyaan Umum Pengobatan TB</option>
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="consult-msg">Pesan / Keluhan Tambahan</label>
-              <textarea
-                id="consult-msg"
-                rows={3}
-                className="textarea"
-                placeholder="Tulis pertanyaan atau keluhan yang ingin disampaikan ke petugas..."
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-              />
-            </div>
-
+          <div
+            className="card"
+            style={{
+              marginBottom: 0,
+              background: 'linear-gradient(135deg, #DDF3ED 0%, #ffffff 100%)',
+              borderColor: '#42B8A5',
+            }}
+          >
             <div
               style={{
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: 12,
-                padding: 12,
-                fontSize: '0.8rem',
-                whiteSpace: 'pre-line',
-                color: '#334155',
-                marginBottom: 14,
+                fontWeight: 800,
+                fontSize: '0.92rem',
+                color: '#167D78',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                marginBottom: 8,
               }}
             >
-              {formattedText}
+              <Building2 size={17} color="#167D78" /> Konteks Medis & Faskes Pendamping
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <a href={waUrl} target="_blank" rel="noreferrer" className="btn btn-whatsapp">
-                <MessageCircle size={18} /> Kirim Konsultasi via WhatsApp <ExternalLink size={15} />
-              </a>
-              <button type="button" className="btn btn-outline" onClick={handleCopy}>
-                <Copy size={16} /> {copied ? 'Teks Pesan Tersalin!' : 'Salin Template Pesan'}
-              </button>
+            <div style={{ fontSize: '0.81rem', lineHeight: 1.6, color: '#0f172a' }}>
+              <div>
+                <strong>Fase & Kepatuhan:</strong>{' '}
+                {patient.treatment_phase === 'lanjutan' ? 'Fase Lanjutan' : 'Fase Intensif'} ·{' '}
+                <strong>{adherence.percentage}%</strong> ({adherence.takenCount}/
+                {adherence.elapsedDays} hari)
+              </div>
+              <div>
+                <strong>Status OAT Hari Ini:</strong>{' '}
+                {adherence.takenToday
+                  ? 'Sudah diminum ✅'
+                  : `Belum tercatat (Jadwal ${patient.reminder_time || '07:00'} WIB)`}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <ShieldPlus size={14} color="#167D78" />
+                <span>
+                  <strong>TPT Keluarga:</strong> {tptTotal} terdaftar ({tptActive} menjalani TPT)
+                </span>
+              </div>
+              <hr
+                style={{
+                  border: 'none',
+                  borderTop: '1px solid #b6e0d6',
+                  margin: '8px 0',
+                }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <UserCheck size={14} color="#167D78" />
+                <span>
+                  <strong>{clinicName}</strong> ({clinicStaff})
+                </span>
+              </div>
+              <div className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Clock size={14} /> Jam Poli TB: {clinicHours}
+              </div>
             </div>
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }

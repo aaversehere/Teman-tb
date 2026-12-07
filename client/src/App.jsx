@@ -239,7 +239,13 @@ export default function App() {
             {activeTab === 'monitoring' && (
               <MonitoringPage dashboard={dashboard} onRefresh={() => loadDashboard(user.id)} />
             )}
-            {activeTab === 'consultation' && <ConsultationPage dashboard={dashboard} />}
+            {activeTab === 'consultation' && (
+              <ConsultationPage
+                dashboard={dashboard}
+                onNavigate={setActiveTab}
+                onRefresh={() => loadDashboard(user.id)}
+              />
+            )}
           </>
         ) : null}
       </div>

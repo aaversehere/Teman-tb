@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bot,
   CheckCircle2,
   ClipboardCheck,
   FileSpreadsheet,
   LogOut,
-  MessageCircle,
   Pencil,
   Pill,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Settings,
   ShieldPlus,
   Trash2,
@@ -175,6 +176,8 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
     notes: '',
   });
   const [savingSymptom, setSavingSymptom] = useState(false);
+  const [nurseReplyText, setNurseReplyText] = useState('');
+  const [sendingNurseReply, setSendingNurseReply] = useState(false);
 
   // Tab 4: Staff TPT management form
   const [tptEditor, setTptEditor] = useState(null); // { mode: 'add' | 'edit', memberId?: number }
@@ -361,13 +364,36 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
     }
   }
 
+  async function handleSendNurseReply(e) {
+    e.preventDefault();
+    if (!detail || !nurseReplyText.trim()) return;
+    setSendingNurseReply(true);
+    setModalError('');
+    setModalNotice('');
+    try {
+      const updated = await api.staffSendConsultationNote(detail.patient.id, {
+        message: nurseReplyText.trim(),
+        staff_name: staffUser.full_name,
+        urgency: 'normal',
+      });
+      setDetail(updated);
+      setNurseReplyText('');
+      setModalNotice('Arahan tindak lanjut perawat berhasil dikirim ke ruang Chatbot AI pasien.');
+      await loadPatients(true);
+    } catch (err) {
+      setModalError(err.message);
+    } finally {
+      setSendingNurseReply(false);
+    }
+  }
+
   async function handleClearConsultations() {
     if (!detail) return;
-    if (!window.confirm('Bersihkan seluruh riwayat percakapan konsultasi AI pasien ini?')) return;
+    if (!window.confirm('Bersihkan seluruh riwayat percakapan Chatbot AI pasien ini?')) return;
     try {
       const updated = await api.staffClearConsultations(detail.patient.id);
       setDetail(updated);
-      setModalNotice('Riwayat konsultasi AI pasien telah dibersihkan.');
+      setModalNotice('Riwayat percakapan Chatbot AI pasien telah dibersihkan.');
       await loadPatients(true);
     } catch (err) {
       setModalError(err.message);
@@ -522,13 +548,6 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
     } catch (err) {
       setModalError(err.message);
     }
-  }
-
-  function buildStaffWhatsApp(p) {
-    const digits = (p.phone || '').replace(/\D/g, '');
-    const intl = digits.startsWith('0') ? `62${digits.slice(1)}` : digits || '6281234567890';
-    const text = `Halo ${p.full_name}, saya ${staffUser.full_name} dari Puskesmas ingin menindaklanjuti pemantauan pengobatan TB Anda (Kepatuhan: ${p.adherence.percentage}%). Silakan konfirmasi minum obat hari ini atau sampaikan jika ada keluhan ya.`;
-    return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
   }
 
   return (
@@ -931,21 +950,19 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                           <button
                             type="button"
                             className="btn btn-outline btn-sm"
+                            onClick={() => openDetail(p.id, 'symptoms_consult')}
+                            title="Pantau & balas percakapan Chatbot AI pasien"
+                          >
+                            <Bot size={13} /> Chat AI
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
                             onClick={() => handleExportExcel(p.id)}
                             title="Convert data pasien ini ke Excel (.xlsx)"
                           >
                             <FileSpreadsheet size={13} /> Excel
                           </button>
-                          <a
-                            href={buildStaffWhatsApp(p)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="btn btn-whatsapp btn-sm"
-                            style={{ width: 'auto' }}
-                            title="Hubungi pasien via WhatsApp"
-                          >
-                            <MessageCircle size={13} /> WA
-                          </a>
                         </div>
                       </td>
                     </tr>
@@ -1043,7 +1060,7 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                 className={detailTab === 'symptoms_consult' ? 'active' : ''}
                 onClick={() => setDetailTab('symptoms_consult')}
               >
-                3. Gejala & Konsultasi ({detail.symptomLogs.length})
+                3. Gejala & Chatbot AI ({detail.symptomLogs.length})
               </button>
               <button
                 type="button"
@@ -1119,7 +1136,7 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                       </div>
 
                       <div className="field">
-                        <label>No. WhatsApp / HP</label>
+                        <label>No. HP / Telepon</label>
                         <input
                           className="input"
                           placeholder="08xxxxxxxxxx"
@@ -1285,7 +1302,7 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                       <input
                         className="input"
                         style={{ background: '#ffffff' }}
-                        placeholder="Mis. diverifikasi perawat melalui kontrol/WA"
+                        placeholder="Mis. diverifikasi perawat saat kontrol klinik"
                         value={newOatNotes}
                         onChange={(e) => setNewOatNotes(e.target.value)}
                       />
@@ -1493,7 +1510,7 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                   )}
                 </div>
 
-                {/* Right: Patient AI Consultation History */}
+                {/* Right: Patient AI Chatbot History & Nurse Follow-up Note */}
                 <div>
                   <div
                     style={{
@@ -1503,8 +1520,16 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                       marginBottom: 10,
                     }}
                   >
-                    <h3 style={{ margin: 0, fontSize: '0.96rem' }}>
-                      Riwayat Pertanyaan Konsultasi Pasien (
+                    <h3
+                      style={{
+                        margin: 0,
+                        fontSize: '0.96rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <Bot size={17} color="#167D78" /> Riwayat Konsultasi Chatbot AI (
                       {(detail.aiConsultations || []).length})
                     </h3>
                     {(detail.aiConsultations || []).length > 0 && (
@@ -1520,14 +1545,16 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                   </div>
 
                   {!detail.aiConsultations || detail.aiConsultations.length === 0 ? (
-                    <p className="muted">Pasien belum mengajukan pertanyaan di menu Konsultasi AI.</p>
+                    <p className="muted">
+                      Pasien belum mengajukan pertanyaan di menu Konsultasi Chatbot AI.
+                    </p>
                   ) : (
                     <div
                       style={{
                         display: 'flex',
                         flexDirection: 'column',
                         gap: 8,
-                        maxHeight: 380,
+                        maxHeight: 330,
                         overflowY: 'auto',
                         background: '#f8fafc',
                         border: '1px solid #e2e8f0',
@@ -1535,45 +1562,83 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                         padding: 10,
                       }}
                     >
-                      {detail.aiConsultations.map((msg) => (
-                        <div
-                          key={msg.id}
-                          style={{
-                            padding: '8px 10px',
-                            borderRadius: 10,
-                            background:
-                              msg.sender === 'user'
-                                ? '#DDF3ED'
-                                : msg.urgency === 'urgent'
-                                ? '#fff1f2'
-                                : '#ffffff',
-                            border:
-                              msg.urgency === 'urgent'
-                                ? '1px solid #e11d48'
-                                : '1px solid #e2e8f0',
-                            fontSize: '0.8rem',
-                          }}
-                        >
+                      {detail.aiConsultations.map((msg) => {
+                        const senderTitle =
+                          msg.sender === 'user'
+                            ? 'Pasien'
+                            : msg.sender === 'staff'
+                            ? 'Arahan Perawat'
+                            : 'Chatbot AI Teman TB';
+                        return (
                           <div
+                            key={msg.id}
                             style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              fontWeight: 700,
-                              marginBottom: 3,
+                              padding: '8px 10px',
+                              borderRadius: 10,
+                              background:
+                                msg.sender === 'user'
+                                  ? '#DDF3ED'
+                                  : msg.sender === 'staff'
+                                  ? '#eff6ff'
+                                  : msg.urgency === 'urgent'
+                                  ? '#fff1f2'
+                                  : '#ffffff',
+                              border:
+                                msg.urgency === 'urgent'
+                                  ? '1px solid #e11d48'
+                                  : msg.sender === 'staff'
+                                  ? '1px solid #93c5fd'
+                                  : '1px solid #e2e8f0',
+                              fontSize: '0.8rem',
                             }}
                           >
-                            <span>{msg.sender === 'user' ? 'Pasien' : 'Respon Sistem AI'}</span>
-                            {msg.urgency === 'urgent' && (
-                              <span className="badge badge-danger">DARURAT</span>
-                            )}
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                fontWeight: 700,
+                                marginBottom: 3,
+                              }}
+                            >
+                              <span>{senderTitle}</span>
+                              {msg.urgency === 'urgent' && (
+                                <span className="badge badge-danger">DARURAT</span>
+                              )}
+                            </div>
+                            <div style={{ whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+                              {msg.message}
+                            </div>
                           </div>
-                          <div style={{ whiteSpace: 'pre-line', lineHeight: 1.45 }}>
-                            {msg.message}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
+
+                  <form
+                    onSubmit={handleSendNurseReply}
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      marginTop: 10,
+                    }}
+                  >
+                    <input
+                      className="input"
+                      style={{ fontSize: '0.82rem', padding: '9px 11px' }}
+                      placeholder="Kirim arahan tindak lanjut ke ruang Chatbot AI pasien..."
+                      value={nurseReplyText}
+                      onChange={(e) => setNurseReplyText(e.target.value)}
+                      disabled={sendingNurseReply}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      style={{ width: 'auto', padding: '0 14px' }}
+                      disabled={sendingNurseReply || !nurseReplyText.trim()}
+                    >
+                      <Send size={14} /> {sendingNurseReply ? '...' : 'Kirim'}
+                    </button>
+                  </form>
                 </div>
               </div>
             )}
