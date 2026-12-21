@@ -1,24 +1,8 @@
-import {
-  Activity,
-  BellRing,
-  BookOpen,
-  Bot,
-  CheckCircle2,
-  Clock,
-  Flame,
-  Pill,
-  ShieldPlus,
-  Sparkles,
-} from 'lucide-react';
+import { BellRing, BookOpen, CheckCircle2, Clock, Flame, Pill, Sparkles } from 'lucide-react';
 import AdherenceRing from '../components/AdherenceRing.jsx';
 
 export default function HomePage({ dashboard, onNavigate, onTakeMedication, takingMed }) {
-  const { patient, adherence, dailyQuote, tptSummary } = dashboard;
-  const phaseLabel =
-    patient.treatment_phase === 'lanjutan' ? 'Fase Lanjutan (4 Bln)' : 'Fase Intensif (2 Bln)';
-  const totalTptMembers = tptSummary?.totalMembers || 0;
-  const receivingTpt = tptSummary?.receivingTptCount || 0;
-
+  const { patient, adherence, dailyQuote } = dashboard;
   return (
     <div className="content">
       <div className="page-grid-2">
@@ -41,46 +25,51 @@ export default function HomePage({ dashboard, onNavigate, onTakeMedication, taki
               marginBottom: 8,
             }}
           >
-            <span className="badge badge-teal">{phaseLabel}</span>
             <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569' }}>
               Hari ke-{adherence.elapsedDays} / {adherence.totalTargetDays}
             </span>
           </div>
 
-          <h2 style={{ margin: '4px 0 6px', fontSize: '1.12rem' }}>
-            {adherence.takenToday
-              ? 'Obat Hari Ini Sudah Diminum!'
-              : 'Waktunya Minum Obat TB Hari Ini'}
-          </h2>
-          <p className="muted" style={{ margin: '0 0 14px' }}>
-            {adherence.takenToday
-              ? 'Terima kasih sudah patuh menjaga jadwal OAT. Teruskan semangat sembuh Anda!'
-              : `Jadwal pengingat harian Anda pukul ${patient.reminder_time} WIB. Catat segera setelah minum obat untuk mendapatkan kata motivasi penyemangat.`}
-          </p>
-
-          {adherence.takenToday ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                color: '#059669',
-                fontWeight: 700,
-                fontSize: '0.92rem',
-              }}
-            >
-              <CheckCircle2 size={20} /> Tercatat Patuh Hari Ini
-            </div>
+          {patient.completed_at ? (
+            <h2>Pengobatan selesai</h2>
           ) : (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={takingMed}
-              onClick={() => onTakeMedication('Dicatat dari Beranda Teman TB')}
-            >
-              <Pill size={18} />
-              {takingMed ? 'Menyimpan...' : 'Catat Minum Obat Sekarang'}
-            </button>
+            <>
+              <h2 style={{ margin: '4px 0 6px', fontSize: '1.12rem' }}>
+                {adherence.takenToday
+                  ? 'Obat Hari Ini Sudah Diminum!'
+                  : 'Waktunya Minum Obat TB Hari Ini'}
+              </h2>
+              <p className="muted" style={{ margin: '0 0 14px' }}>
+                {adherence.takenToday
+                  ? 'Terima kasih sudah patuh menjaga jadwal OAT. Teruskan semangat sembuh Anda!'
+                  : `Jadwal pengingat harian Anda pukul ${patient.reminder_time} WIB. Catat segera setelah minum obat untuk mendapatkan kata motivasi penyemangat.`}
+              </p>
+
+              {adherence.takenToday ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    color: '#059669',
+                    fontWeight: 700,
+                    fontSize: '0.92rem',
+                  }}
+                >
+                  <CheckCircle2 size={20} /> Tercatat Patuh Hari Ini
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={takingMed}
+                  onClick={() => onTakeMedication('Dicatat dari Beranda Teman TB')}
+                >
+                  <Pill size={18} />
+                  {takingMed ? 'Menyimpan...' : 'Catat Minum Obat Sekarang'}
+                </button>
+              )}
+            </>
           )}
         </div>
 
@@ -92,13 +81,16 @@ export default function HomePage({ dashboard, onNavigate, onTakeMedication, taki
           <AdherenceRing percentage={adherence.percentage} size={108} stroke={10} />
           <div style={{ flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-              <span className={`badge badge-${adherence.statusLevel}`}>{adherence.statusLabel}</span>
+              <span className={`badge badge-${adherence.statusLevel}`}>
+                {adherence.statusLabel}
+              </span>
             </div>
             <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 4 }}>
               Kepatuhan Pengobatan Anda
             </div>
             <div className="muted" style={{ fontSize: '0.84rem' }}>
-              {adherence.takenCount} dari {adherence.elapsedDays} hari jadwal telah diminum
+              {adherence.takenCount} dari {adherence.trackedDays} hari sejak pendaftaran telah
+              diminum
             </div>
             <div
               style={{
@@ -131,33 +123,11 @@ export default function HomePage({ dashboard, onNavigate, onTakeMedication, taki
           <div>
             <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Pengingat Obat</div>
             <div className="muted" style={{ fontSize: '0.76rem' }}>
-              Pukul {patient.reminder_time} WIB
-            </div>
-          </div>
-        </button>
-
-        <button type="button" className="quick-tile" onClick={() => onNavigate('tpt')}>
-          <span className="quick-tile-icon">
-            <ShieldPlus size={20} />
-          </span>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>TPT Keluarga</div>
-            <div className="muted" style={{ fontSize: '0.76rem' }}>
-              {totalTptMembers > 0
-                ? `${totalTptMembers} keluarga · ${receivingTpt} TPT`
-                : 'Data & pantau TPT'}
-            </div>
-          </div>
-        </button>
-
-        <button type="button" className="quick-tile" onClick={() => onNavigate('monitoring')}>
-          <span className="quick-tile-icon">
-            <Activity size={20} />
-          </span>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Pemantauan</div>
-            <div className="muted" style={{ fontSize: '0.76rem' }}>
-              Grafik % & keluhan
+              {patient.completed_at
+                ? 'Lihat riwayat'
+                : window.Notification?.permission === 'granted'
+                  ? 'Pukul ' + patient.reminder_time + ' WIB'
+                  : 'Aktifkan notifikasi'}
             </div>
           </div>
         </button>
@@ -170,18 +140,6 @@ export default function HomePage({ dashboard, onNavigate, onTakeMedication, taki
             <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Edukasi TB</div>
             <div className="muted" style={{ fontSize: '0.76rem' }}>
               Panduan TB Paru
-            </div>
-          </div>
-        </button>
-
-        <button type="button" className="quick-tile" onClick={() => onNavigate('consultation')}>
-          <span className="quick-tile-icon">
-            <Bot size={20} />
-          </span>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Chatbot AI</div>
-            <div className="muted" style={{ fontSize: '0.76rem' }}>
-              Asisten Konsultasi TB
             </div>
           </div>
         </button>

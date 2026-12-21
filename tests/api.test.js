@@ -6,6 +6,14 @@ import { createApp } from '../server/index.js';
 import vercelHandler from '../api/index.js';
 import { calculateAdherence, getLocalDateStr, shiftDateStr } from '../server/utils/adherence.js';
 
+import { provisionStaff, hashPassword } from '../server/security.js';
+import { sendDue } from '../server/push.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+process.env.NODE_ENV = 'test';
+delete process.env.BLOB_READ_WRITE_TOKEN;
+delete process.env.STAFF_ACCOUNTS;
 function startTestServer() {
   const db = createDatabase(':memory:');
   const app = createApp(db);
@@ -28,9 +36,7 @@ test('Fresh database starts 100% clean with zero demo accounts and zero history'
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM tpt_family_members').get().c, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM tpt_medication_logs').get().c, 0);
 
-    const staffList = await (await fetch(`${baseUrl}/api/staff/patients`)).json();
-    assert.equal(staffList.summary.totalPatients, 0);
-    assert.equal(staffList.patients.length, 0);
+    assert.equal((await fetch(baseUrl + '/api/staff/patients')).status, 401);
   } finally {
     server.close();
   }
@@ -72,139 +78,6 @@ test('calculateAdherence computes partial, 100%, and streak accurately', () => {
   assert.equal(res.streak, 3);
   assert.equal(res.takenToday, true);
 });
-
-test('All patient inputs connect to Nurse Panel, support full nurse control, and export valid .xlsx Excel', async () => {
-  const { server, baseUrl } = await startTestServer();
-  try {
-    const today = getLocalDateStr();
-
-    // 1. Register patient & nurse
-    const regPatient = await fetch(`${baseUrl}/api/auth/register-patient`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        full_name: 'Rina Marlina',
-        birth_date: '1999-01-01',
-        phone: '081299998888',
-        treatment_start_date: shiftDateStr(today, -2),
-        reminder_time: '07:00',
-      }),
-    });
-    assert.equal(regPatient.status, 201);
-    const { user: patient } = await regPatient.json();
-
-    const regNurse = await fetch(`${baseUrl}/api/auth/register-staff`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        full_name: 'Ns. Hendra',
-        email: 'ners@puskesmas.go.id',
-      }),
-    });
-    assert.equal(regNurse.status, 201);
-
-    // 2. Patient fills OAT log, Symptom, AI Consultation, and TPT Family Member
-    await fetch(`${baseUrl}/api/patient/${patient.id}/take-medication`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ notes: 'Diminum pagi hari' }),
-    });
-
-    await fetch(`${baseUrl}/api/patient/${patient.id}/symptoms`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cough_status: 'Berkurang',
-        fever_status: 'Tidak demam',
-        weight_kg: 56.5,
-        side_effects: 'Tidak ada',
-        notes: 'Nafsu makan membaik',
-      }),
-    });
-
-    await fetch(`${baseUrl}/api/patient/${patient.id}/ai-consult`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Mata saya menguning dan muntah terus' }),
-    });
-
-    const addMemRes = await fetch(`${baseUrl}/api/patient/${patient.id}/tpt/members`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ full_name: 'Anggota 1', relationship: 'Ibu', age: 52 }),
-    });
-    const { member: ibu } = await addMemRes.json();
-
-    // 3. Nurse sees all connected data & urgent alert in Nurse Panel
-    const nurseList = await (await fetch(`${baseUrl}/api/staff/patients`)).json();
-    assert.equal(nurseList.summary.totalPatients, 1);
-    assert.equal(nurseList.summary.urgentPatientsCount, 1);
-    assert.equal(nurseList.patients[0].symptomCount, 1);
-    assert.equal(nurseList.patients[0].userConsultCount, 1);
-    assert.equal(nurseList.patients[0].tptSummary.totalMembers, 1);
-
-    // 4. Nurse exercises full control: updates patient reminder & phase, adds manual OAT log, updates TPT & TPT log
-    const patchPatient = await fetch(`${baseUrl}/api/staff/patients/${patient.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        treatment_phase: 'lanjutan',
-        reminder_time: '08:30',
-        total_target_days: 180,
-      }),
-    });
-    assert.equal(patchPatient.status, 200);
-    const patchedSnap = await patchPatient.json();
-    assert.equal(patchedSnap.patient.treatment_phase, 'lanjutan');
-    assert.equal(patchedSnap.patient.reminder_time, '08:30');
-    assert.ok(patchedSnap.aiConsultations.length >= 2);
-
-    const addOatManual = await fetch(`${baseUrl}/api/staff/patients/${patient.id}/medication-logs`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ log_date: shiftDateStr(today, -1), notes: 'Diverifikasi perawat' }),
-    });
-    assert.equal(addOatManual.status, 201);
-
-    await fetch(`${baseUrl}/api/staff/tpt/members/${ibu.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        screening_status: 'sudah_diperiksa',
-        screening_result: 'memenuhi_syarat',
-        tpt_eligibility_status: 'mendapatkan_tpt',
-        regimen: '3HR (Harian - 3 Bulan)',
-        treatment_status: 'sedang_berjalan',
-      }),
-    });
-
-    const addTptManual = await fetch(`${baseUrl}/api/staff/tpt/members/${ibu.id}/medication-logs`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ log_date: today, notes: 'Diminum sesuai jadwal' }),
-    });
-    assert.equal(addTptManual.status, 201);
-
-    // 5. Nurse converts/exports all data to genuine .xlsx Excel workbook
-    const excelRes = await fetch(`${baseUrl}/api/staff/export/excel`);
-    assert.equal(excelRes.status, 200);
-    assert.match(
-      excelRes.headers.get('content-type') || '',
-      /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/
-    );
-    const arrayBuf = await excelRes.arrayBuffer();
-    const xlsxBytes = Buffer.from(arrayBuf);
-    // Verify PKZIP magic header ("PK\x03\x04") of genuine OpenXML .xlsx file
-    assert.equal(xlsxBytes[0], 0x50); // 'P'
-    assert.equal(xlsxBytes[1], 0x4b); // 'K'
-    assert.equal(xlsxBytes[2], 0x03);
-    assert.equal(xlsxBytes[3], 0x04);
-    assert.ok(xlsxBytes.length > 2000);
-  } finally {
-    server.close();
-  }
-});
-
 test('Vercel serverless handler (api/index.js) serves /api/clinics and normalizes rewritten URLs', async () => {
   const srv = http.createServer((req, res) => vercelHandler(req, res));
   await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
@@ -226,73 +99,166 @@ test('Vercel serverless handler (api/index.js) serves /api/clinics and normalize
   }
 });
 
-test('AI Chatbot replaces WhatsApp consultation completely and supports direct nurse guidance messages', async () => {
-  const { server, baseUrl } = await startTestServer();
-  try {
-    const today = getLocalDateStr();
-    const regPatient = await fetch(`${baseUrl}/api/auth/register-patient`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        full_name: 'Budi Santoso',
-        birth_date: '1995-05-12',
-        phone: '081234567899',
-        treatment_start_date: shiftDateStr(today, -5),
-        reminder_time: '07:00',
-      }),
-    });
-    assert.equal(regPatient.status, 201);
-    const { user: patient } = await regPatient.json();
+test('Migration retains the patient, clinic and logs after restart', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teman-test-'));
+  const file = path.join(dir, 'qa.sqlite');
+  let db = createDatabase(file);
+  db.exec(
+    "INSERT INTO clinics VALUES(2,'B','','','',''); INSERT INTO users(role,full_name,clinic_id,created_at) VALUES('patient','Legacy',2,'2026-01-01'); INSERT INTO medication_logs(patient_id,log_date,taken_at) VALUES(1,'2026-01-01','2026-01-01'); ALTER TABLE users DROP COLUMN completed_at; DROP TABLE credentials;",
+  );
+  db.close();
+  db = createDatabase(file);
+  assert.equal(db.prepare('SELECT clinic_id FROM users WHERE id=1').get().clinic_id, 2);
+  assert.equal(db.prepare('SELECT count(*) n FROM medication_logs').get().n, 1);
+  db.close();
+  fs.unlinkSync(file);
+  fs.rmdirSync(dir);
+});
 
-    // 1. Welcome message initializes cleanly with zero WhatsApp mentions
-    const initRes = await fetch(`${baseUrl}/api/patient/${patient.id}/ai-consult`);
-    assert.equal(initRes.status, 200);
-    const initData = await initRes.json();
-    assert.equal(initData.messages.length, 1);
-    assert.ok(!/whatsapp/i.test(initData.messages[0].message));
-
-    // 2. Ask normal, attention, and urgent questions -> zero WhatsApp mentions
-    const prompts = [
-      { text: 'Apa penyebab TB Paru dan apakah menular lewat alat makan?', expectedUrgency: 'normal' },
-      { text: 'Saya terlupa minum obat hari ini, harus bagaimana?', expectedUrgency: 'attention' },
-      { text: 'Mata saya menguning dan batuk darah', expectedUrgency: 'urgent' },
-    ];
-
-    for (const item of prompts) {
-      const askRes = await fetch(`${baseUrl}/api/patient/${patient.id}/ai-consult`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: item.text }),
-      });
-      assert.equal(askRes.status, 201);
-      const askData = await askRes.json();
-      assert.equal(askData.reply.urgency, item.expectedUrgency);
-      assert.ok(
-        !/whatsapp|wa\.me/i.test(askData.reply.message),
-        `Expected zero WhatsApp references in reply: ${askData.reply.message}`
-      );
-    }
-
-    // 3. Nurse sends a follow-up guidance message directly into the patient's Chatbot AI room
-    const nurseReplyRes = await fetch(`${baseUrl}/api/staff/patients/${patient.id}/consultations`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: 'Segera datang ke Poli TB Puskesmas Karang Setra pagi ini untuk evaluasi dokter.',
-        staff_name: 'Ns. Siti',
-        urgency: 'urgent',
-      }),
-    });
-    assert.equal(nurseReplyRes.status, 201);
-    const updatedSnap = await nurseReplyRes.json();
-    const staffMessages = updatedSnap.aiConsultations.filter((m) => m.sender === 'staff');
-    assert.equal(staffMessages.length, 1);
-    assert.match(staffMessages[0].message, /Ns\. Siti/);
-
-    // 4. Patient sees nurse's message in their Chatbot AI conversation
-    const finalChat = await (await fetch(`${baseUrl}/api/patient/${patient.id}/ai-consult`)).json();
-    assert.ok(finalChat.messages.some((m) => m.sender === 'staff'));
-  } finally {
+test('Patient, staff, activation, reports, optional photos and clinic boundaries', async (t) => {
+  const { db, baseUrl, server } = await startTestServer();
+  t.after(() => {
     server.close();
+    db.close();
+  });
+  const password = 'secret123';
+  db.exec("INSERT INTO clinics VALUES(2,'Klinik lain','','','','')");
+  provisionStaff(
+    db,
+    [1, 2].map((i) => ({
+      name: 'Staff ' + i,
+      email: i + '@example.org',
+      clinicId: i,
+      hash: hashPassword(password),
+    })),
+  );
+  async function request(route, cookie = '', body, status = 200, method = body ? 'POST' : 'GET') {
+    const response = await fetch(baseUrl + '/api/' + route, {
+      method,
+      headers: { cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = response.headers.get('content-type')?.includes('json')
+      ? await response.json()
+      : Buffer.from(await response.arrayBuffer());
+    assert.equal(response.status, status, route + ' ' + response.status + ' ' + (data.error || ''));
+    return { data, cookie: response.headers.get('set-cookie')?.split(';')[0] };
   }
+  await request('auth/register-staff', '', { password }, 404);
+  await request('auth/login-staff', '', { email: '1@example.org' }, 400);
+  const login = (i) => request('auth/login-staff', '', { email: i + '@example.org', password });
+  const staff = (await login(1)).cookie,
+    other = (await login(2)).cookie;
+  const today = getLocalDateStr();
+  const payload = {
+    full_name: 'Nama Tes',
+    birth_date: '2001-02-03',
+    password,
+    treatment_start_date: shiftDateStr(today, -10),
+  };
+  const {
+    cookie: patient,
+    data: { user },
+  } = await request('auth/register-patient', '', payload, 201);
+  const { data: key } = await request('push/key', patient);
+  assert.equal(key.publicKey.length, 87);
+  assert.deepEqual(Object.keys(key), ['publicKey']);
+  const subscription = {
+    endpoint: 'https://fcm.googleapis.com/test',
+    keys: { auth: 'a'.repeat(22), p256dh: key.publicKey },
+  };
+  await request('push', patient, subscription);
+  await request(
+    'push',
+    patient,
+    { ...subscription, endpoint: 'https://example.org/not-push' },
+    400,
+  );
+  await request('cron/reminders', '', undefined, 403);
+  const root = 'patient/' + user.id,
+    profile = 'staff/patients/' + user.id;
+  await request(root + '/dashboard', other, undefined, 403);
+  await request(profile, other, undefined, 404);
+  await request('staff/export/excel?patientId=' + user.id, other, undefined, 404);
+  assert.equal((await request('staff/patients', other)).data.patients.length, 0);
+  for (const feature of ['tpt', 'ai-consult', 'symptoms'])
+    await request(root + '/' + feature, patient, undefined, 404);
+  const photo =
+    'data:image/jpeg;base64,' +
+    fs.readFileSync('client/public/logo-teman-tb.jpg').toString('base64');
+  await request(root + '/take-medication', patient, { photo: 'bad' }, 400);
+  const {
+    data: { adherence, log },
+  } = await request(root + '/take-medication', patient, { photo }, 201);
+  assert.deepEqual(
+    [adherence.elapsedDays, adherence.percentage, adherence.trackedDays],
+    [11, 100, 1],
+  );
+  assert.equal((await request(root + '/take-medication', patient, {})).data.alreadyLogged, true);
+  const proof = 'evidence/' + log.id;
+  await request(proof, other, undefined, 404);
+  await request(proof, staff);
+  await request(proof, patient);
+  const edited = (await request(profile, staff, { treatment_day: 9 }, 200, 'PATCH')).data;
+  assert.equal(edited.patient.treatment_start_date, shiftDateStr(today, -8));
+  assert.equal(edited.adherence.percentage, 100);
+  assert.equal(
+    (
+      await request(
+        profile,
+        staff,
+        { treatment_start_date: shiftDateStr(today, -179) },
+        200,
+        'PATCH',
+      )
+    ).data.adherence.elapsedDays,
+    180,
+  );
+  await request(proof, patient);
+  assert.equal((await request('staff/export/excel', staff)).data.subarray(0, 2).toString(), 'PK');
+  await request(profile + '/complete', staff, {}, 400);
+  await request(profile + '/complete', staff, { confirm: true });
+  assert.equal(db.prepare('SELECT count(*) n FROM subscriptions').get().n, 0);
+  await request(proof, patient, undefined, 404);
+  assert.equal((await request(profile, staff)).data.medicationLogs.length, 1);
+  await request(root + '/take-medication', patient, {}, 409);
+  const id = db
+    .prepare("INSERT INTO users(role,full_name,clinic_id,created_at) VALUES('patient','Lama',1,?)")
+    .run(new Date().toISOString()).lastInsertRowid;
+  const path = 'staff/patients/' + id + '/activation';
+  await request(path, other, { verified: true }, 404);
+  const {
+    data: { code },
+  } = await request(path, staff, { verified: true });
+  const { cookie } = await request('auth/activate', '', { code, password });
+  await request('auth/activate', '', { code, password }, 400);
+  await request(proof, cookie, undefined, 404);
+  await request('patient/' + id + '/take-medication', cookie, {}, 201);
+  await request('auth/logout', cookie, {});
+  await request('patient/' + id + '/dashboard', cookie, undefined, 401);
+  await request('auth/login-patient', '', { full_name: 'Lama', password });
+});
+
+test('Push reminders use WIB, retry failure, avoid duplicates and stop on completion', async () => {
+  const db = createDatabase(':memory:');
+  db.exec(
+    "INSERT INTO users(role,full_name,created_at,reminder_time) VALUES('patient','Tes','2026-01-01','07:00'); INSERT INTO subscriptions VALUES('mock',1,'{}',NULL)",
+  );
+  const send = async () => {};
+  const due = (iso, fn = send) => sendDue(db, new Date(iso), fn);
+  assert.equal((await due('2026-03-01T23:59Z')).sent, 0);
+  assert.equal(
+    (
+      await due('2026-03-02T00:00Z', async () => {
+        throw Error();
+      })
+    ).failed,
+    1,
+  );
+  assert.equal((await due('2026-03-02T00:01Z')).sent, 1);
+  assert.equal((await due('2026-03-02T00:02Z')).sent, 0);
+  assert.equal((await due('2026-03-03T00:00Z')).sent, 1);
+  db.exec("UPDATE users SET completed_at='2026-03-03'");
+  assert.equal((await due('2026-03-04T00:00Z')).sent, 0);
+  db.close();
 });

@@ -1,24 +1,39 @@
+import { authenticate, hashPassword, validPassword, verify, session, digest } from '../security.js';
+import { validDate } from '../utils/adherence.js';
+import { rateLimit } from 'express-rate-limit';
+const limit = rateLimit({
+  windowMs: 900000,
+  limit: 30,
+  skipSuccessfulRequests: true,
+  message: { error: 'Terlalu banyak percobaan. Coba lagi nanti.' },
+});
 import express from 'express';
-import { getLocalDateStr } from '../utils/adherence.js';
-
-function isValidDateStr(value) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
-}
-
-function isValidEmail(value) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-}
 
 export function createAuthRouter(db) {
   const router = express.Router();
 
-  // Register a new TB patient using full name & date of birth
+  router.get('/session', authenticate(db), (req, res) => res.json({ user: req.user }));
+  router.post('/logout', authenticate(db), (req, res) => {
+    db.prepare('DELETE FROM sessions WHERE digest=?').run(req.digest);
+    res.clearCookie('ttb').json({ ok: true });
+  });
+  router.use((req, res, next) =>
+    ['/login-patient', '/login-staff', '/register-patient', '/activate'].includes(req.path)
+      ? next()
+      : res.sendStatus(404),
+  );
+  router.use(limit);
+  router.use((req, res, next) => {
+    if (!validPassword(req.body?.password))
+      return res.status(400).json({ error: 'Gunakan kata sandi 8–128 karakter.' });
+    next();
+  });
   router.post('/register-patient', (req, res) => {
     const {
       full_name,
       birth_date,
       phone = '',
-      treatment_phase = 'intensif',
+      password,
       treatment_start_date,
       reminder_time = '07:00',
       clinic_id = 1,
@@ -30,160 +45,88 @@ export function createAuthRouter(db) {
     }
 
     const cleanBirthDate = String(birth_date || '').trim();
-    if (!isValidDateStr(cleanBirthDate)) {
+    if (!validDate(cleanBirthDate)) {
       return res.status(400).json({ error: 'Tanggal lahir wajib diisi dengan format yang valid.' });
     }
 
     const existing = db
       .prepare(
         `SELECT id FROM users
-         WHERE role = 'patient' AND LOWER(TRIM(full_name)) = LOWER(?) AND birth_date = ?`
+         WHERE role = 'patient' AND LOWER(TRIM(full_name)) = LOWER(?) AND birth_date = ?`,
       )
       .get(cleanName, cleanBirthDate);
 
     if (existing) {
       return res.status(409).json({
-        error: 'Akun pasien dengan nama dan tanggal lahir tersebut sudah terdaftar. Silakan langsung masuk.',
+        error:
+          'Akun pasien dengan nama dan tanggal lahir tersebut sudah terdaftar. Silakan langsung masuk.',
       });
     }
 
-    const startDate = treatment_start_date || getLocalDateStr();
-    const phase = treatment_phase === 'lanjutan' ? 'lanjutan' : 'intensif';
-    const clinicExists = db.prepare('SELECT id FROM clinics WHERE id = ?').get(Number(clinic_id));
-    const safeClinicId = clinicExists ? clinicExists.id : 1;
+    const startDate = treatment_start_date;
 
-    const result = db
+    if (
+      !validDate(startDate) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(reminder_time) ||
+      !db.prepare('SELECT id FROM clinics WHERE id=?').get(Number(clinic_id))
+    )
+      return res.status(400).json({ error: 'Periksa tanggal mulai, jam dan puskesmas.' });
+    const hash = hashPassword(password);
+    const { lastInsertRowid: id } = db
       .prepare(
-        `INSERT INTO users (
-          role, full_name, nik, email, birth_date, phone, nip, clinic_id,
-          treatment_phase, treatment_start_date, total_target_days, reminder_time, created_at
-        ) VALUES ('patient', ?, NULL, NULL, ?, ?, NULL, ?, ?, ?, 180, ?, ?)`
+        "INSERT INTO users(role,full_name,birth_date,phone,clinic_id,treatment_start_date,reminder_time,created_at) VALUES('patient',?,?,?,?,?,?,?)",
       )
       .run(
         cleanName,
         cleanBirthDate,
-        String(phone).trim(),
-        safeClinicId,
-        phase,
+        String(phone),
+        Number(clinic_id),
         startDate,
-        reminder_time || '07:00',
-        new Date().toISOString()
+        reminder_time,
+        new Date().toISOString(),
       );
-
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(result.lastInsertRowid);
-    return res.status(201).json({ user });
+    db.prepare('INSERT INTO credentials(user_id,password_hash) VALUES(?,?)').run(id, hash);
+    return session(db, res, id, 201);
   });
-
-  // Patient login via full name + date of birth
-  router.post('/login-patient', (req, res) => {
-    const cleanName = String(req.body?.full_name || '').trim();
-    const cleanBirthDate = String(req.body?.birth_date || '').trim();
-
-    if (cleanName.length < 2 || !isValidDateStr(cleanBirthDate)) {
-      return res.status(400).json({ error: 'Masukkan nama lengkap dan tanggal lahir Anda untuk masuk.' });
-    }
-
-    const user = db
+  router.post('/activate', (req, res) => {
+    const { password, code } = req.body;
+    const hash = digest(
+      String(code || '')
+        .trim()
+        .toUpperCase(),
+    );
+    const row = db
       .prepare(
-        `SELECT * FROM users
-         WHERE role = 'patient' AND LOWER(TRIM(full_name)) = LOWER(?) AND birth_date = ?`
+        'SELECT user_id FROM credentials WHERE activation_hash=? AND expires>? AND password_hash IS NULL',
       )
-      .get(cleanName, cleanBirthDate);
-
-    if (!user) {
-      return res.status(404).json({
-        error: 'Akun pasien dengan nama dan tanggal lahir tersebut tidak ditemukan. Silakan daftar terlebih dahulu.',
-      });
-    }
-
-    return res.json({ user });
+      .get(hash, Date.now());
+    if (!row) return res.status(400).json({ error: 'Kode tidak valid atau sudah kedaluwarsa.' });
+    db.prepare(
+      'UPDATE credentials SET password_hash=?,activation_hash=NULL,expires=NULL WHERE user_id=?',
+    ).run(hashPassword(password), row.user_id);
+    session(db, res, row.user_id);
   });
-
-  // Register a new healthcare staff account
-  router.post('/register-staff', (req, res) => {
-    const {
-      full_name,
-      email,
-      phone = '',
-      nip = '',
-      clinic_id = 1,
-    } = req.body || {};
-
-    const cleanName = String(full_name || '').trim();
-    if (cleanName.length < 2) {
-      return res.status(400).json({ error: 'Nama lengkap petugas minimal 2 karakter.' });
-    }
-
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    if (!isValidEmail(cleanEmail)) {
-      return res.status(400).json({ error: 'Format email petugas tidak valid.' });
-    }
-
-    const existingEmail = db
-      .prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)')
-      .get(cleanEmail);
-
-    if (existingEmail) {
-      return res.status(409).json({
-        error: 'Email petugas tersebut sudah terdaftar. Silakan langsung masuk.',
-      });
-    }
-
-    const cleanNip = String(nip || '').trim() || null;
-    if (cleanNip) {
-      const existingNip = db.prepare('SELECT id FROM users WHERE nip = ?').get(cleanNip);
-      if (existingNip) {
-        return res.status(409).json({ error: 'NIP petugas tersebut sudah terdaftar.' });
-      }
-    }
-
-    const clinicExists = db.prepare('SELECT id FROM clinics WHERE id = ?').get(Number(clinic_id));
-    const safeClinicId = clinicExists ? clinicExists.id : 1;
-    const todayStr = getLocalDateStr();
-
-    const result = db
-      .prepare(
-        `INSERT INTO users (
-          role, full_name, nik, email, birth_date, phone, nip, clinic_id,
-          treatment_phase, treatment_start_date, total_target_days, reminder_time, created_at
-        ) VALUES ('staff', ?, NULL, ?, NULL, ?, ?, ?, 'intensif', ?, 180, '07:00', ?)`
-      )
-      .run(
-        cleanName,
-        cleanEmail,
-        String(phone || '').trim(),
-        cleanNip,
-        safeClinicId,
-        todayStr,
-        new Date().toISOString()
-      );
-
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(result.lastInsertRowid);
-    return res.status(201).json({ user });
-  });
-
-  // Staff login via Email only
-  router.post('/login-staff', (req, res) => {
-    const email = String(req.body?.email || req.body?.identifier || '').trim();
-    if (!email) {
-      return res.status(400).json({ error: 'Masukkan Email petugas.' });
-    }
-
-    const user = db
-      .prepare(
-        `SELECT * FROM users
-         WHERE role = 'staff' AND LOWER(email) = LOWER(?)`
-      )
-      .get(email);
-
-    if (!user) {
-      return res.status(404).json({
-        error: 'Akun petugas tidak ditemukan. Silakan daftar akun petugas terlebih dahulu.',
-      });
-    }
-
-    return res.json({ user });
-  });
-
+  for (const role of ['patient', 'staff']) {
+    router.post('/login-' + role, (req, res) => {
+      const { full_name, email, password, birth_date } = req.body;
+      const staff = role === 'staff';
+      const rows = db
+        .prepare(
+          'SELECT id,password_hash,birth_date FROM users JOIN credentials ON id=user_id WHERE role=? AND lower(trim(' +
+            (staff ? 'email' : 'full_name') +
+            '))=lower(?)',
+        )
+        .all(role, String((staff ? email : full_name) || '').trim());
+      const matches = rows.filter((r) => verify(password, r.password_hash));
+      if (matches.length > 1 && !birth_date)
+        return res
+          .status(409)
+          .json({ error: 'Masukkan juga tanggal lahir untuk membedakan akun.', needsBirth: true });
+      const result = matches.filter((r) => !birth_date || r.birth_date === birth_date);
+      if (result.length !== 1)
+        return res.status(401).json({ error: 'Identitas atau kata sandi salah.' });
+      session(db, res, result[0].id);
+    });
+  }
   return router;
 }

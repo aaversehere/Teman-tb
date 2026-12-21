@@ -6,25 +6,26 @@ import MotivationModal from './components/MotivationModal.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import HomePage from './pages/HomePage.jsx';
 import ReminderPage from './pages/ReminderPage.jsx';
-import TptPage from './pages/TptPage.jsx';
+
 import EducationPage from './pages/EducationPage.jsx';
-import MonitoringPage from './pages/MonitoringPage.jsx';
-import ConsultationPage from './pages/ConsultationPage.jsx';
+
 import StaffDashboardPage from './pages/StaffDashboardPage.jsx';
 
-const LEGACY_STORAGE_KEYS = ['teman_tb_session_user', 'teman_tb_session_v2'];
-const STORAGE_KEY = 'teman_tb_session_v3';
-
+import DoseDialog from './components/DoseDialog.jsx';
 export default function App() {
-  const [user, setUser] = useState(() => {
-    try {
-      LEGACY_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
-      const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState(null);
+  const [checking, setChecking] = useState(true);
+  const [dose, setDose] = useState(null);
+  useEffect(() => {
+    ['teman_tb_session_user', 'teman_tb_session_v2', 'teman_tb_session_v3'].forEach((k) =>
+      localStorage.removeItem(k),
+    );
+    api
+      .session()
+      .then((r) => setUser(r.user))
+      .catch(() => {})
+      .finally(() => setChecking(false));
+  }, []);
   const [activeTab, setActiveTab] = useState('home');
   const [dashboard, setDashboard] = useState(null);
   const [loadingDash, setLoadingDash] = useState(false);
@@ -38,7 +39,7 @@ export default function App() {
       setDashboard(data);
     } catch {
       // Session invalid or DB reset
-      localStorage.removeItem(STORAGE_KEY);
+
       setUser(null);
       setDashboard(null);
     } finally {
@@ -49,27 +50,40 @@ export default function App() {
   useEffect(() => {
     if (user?.role === 'patient') {
       loadDashboard(user.id);
+      const refresh = () => {
+        if (!document.hidden) loadDashboard(user.id);
+      };
+      document.addEventListener('visibilitychange', refresh);
+      return () => document.removeEventListener('visibilitychange', refresh);
     }
   }, [user, loadDashboard]);
 
   function handleLogin(loggedInUser) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(loggedInUser));
     setUser(loggedInUser);
     setActiveTab('home');
   }
 
-  function handleLogout() {
-    localStorage.removeItem(STORAGE_KEY);
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } catch (err) {
+      if (err.status !== 401) {
+        window.alert('Gagal keluar. Coba lagi saat terhubung.');
+        return;
+      }
+    }
+    setDose(null);
+
     setUser(null);
     setDashboard(null);
     setMotivationModal(null);
   }
 
-  async function handleTakeMedication(notes = '') {
+  async function handleTakeMedication(photo) {
     if (!user || user.role !== 'patient') return;
     setTakingMed(true);
     try {
-      const result = await api.takeMedication(user.id, notes);
+      const result = await api.takeMedication(user.id, dose, photo);
       setMotivationModal(result);
       await loadDashboard(user.id);
     } finally {
@@ -77,6 +91,7 @@ export default function App() {
     }
   }
 
+  if (checking) return null;
   if (!user) {
     return <AuthPage onLogin={handleLogin} />;
   }
@@ -194,11 +209,6 @@ export default function App() {
             </div>
             {dashboard?.adherence && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span className="badge badge-teal">
-                  {dashboard.patient.treatment_phase === 'lanjutan'
-                    ? 'Fase Lanjutan'
-                    : 'Fase Intensif'}
-                </span>
                 <span className={`badge badge-${dashboard.adherence.statusLevel}`}>
                   Kepatuhan OAT: {dashboard.adherence.percentage}%
                 </span>
@@ -217,40 +227,27 @@ export default function App() {
               <HomePage
                 dashboard={dashboard}
                 onNavigate={setActiveTab}
-                onTakeMedication={handleTakeMedication}
+                onTakeMedication={setDose}
                 takingMed={takingMed}
               />
             )}
             {activeTab === 'reminder' && (
               <ReminderPage
                 dashboard={dashboard}
-                onTakeMedication={handleTakeMedication}
+                onTakeMedication={setDose}
                 takingMed={takingMed}
                 onRefresh={() => loadDashboard(user.id)}
               />
             )}
-            {activeTab === 'tpt' && (
-              <TptPage
-                dashboard={dashboard}
-                onRefresh={() => loadDashboard(user.id)}
-              />
-            )}
             {activeTab === 'education' && <EducationPage />}
-            {activeTab === 'monitoring' && (
-              <MonitoringPage dashboard={dashboard} onRefresh={() => loadDashboard(user.id)} />
-            )}
-            {activeTab === 'consultation' && (
-              <ConsultationPage
-                dashboard={dashboard}
-                onNavigate={setActiveTab}
-                onRefresh={() => loadDashboard(user.id)}
-              />
-            )}
           </>
         ) : null}
       </div>
 
       <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+      {dose !== null && (
+        <DoseDialog save={handleTakeMedication} busy={takingMed} close={() => setDose(null)} />
+      )}
       <MotivationModal data={motivationModal} onClose={() => setMotivationModal(null)} />
     </div>
   );

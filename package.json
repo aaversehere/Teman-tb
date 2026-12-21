@@ -7,13 +7,16 @@
     "dev": "concurrently \"node server/index.js\" \"npm run dev --prefix client\"",
     "dev:server": "node server/index.js",
     "build": "npm run build --prefix client",
+    "staff": "node server/staff-account.js",
     "start": "node server/index.js",
     "test": "node --test tests/api.test.js"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
     "cors": "^2.8.5",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

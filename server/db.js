@@ -123,6 +123,25 @@ export function createDatabase(dbFilePath) {
   `);
 
   ensureUserColumns(db);
+  if (!db.prepare('PRAGMA table_info(users)').all().some(c=>c.name==='completed_at')) db.exec('ALTER TABLE users ADD COLUMN completed_at TEXT');
+  db.exec(`
+    PRAGMA secure_delete = ON;
+    CREATE TABLE IF NOT EXISTS credentials (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      password_hash TEXT, activation_hash TEXT UNIQUE, expires INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      digest TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS evidence (
+      log_id INTEGER PRIMARY KEY REFERENCES medication_logs(id) ON DELETE CASCADE, jpeg BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      endpoint TEXT PRIMARY KEY, patient_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      subscription TEXT NOT NULL, sent_day TEXT
+    );
+    CREATE TABLE IF NOT EXISTS push_config (id INTEGER PRIMARY KEY, keys_json TEXT NOT NULL);
+  `);
   ensureAiConsultationsSchema(db);
   ensureEducationColumns(db);
   seedReferenceCatalogs(db);
@@ -312,25 +331,6 @@ function syncClinicsCatalog(db) {
       targetClinic.service_hours,
       targetClinic.address
     );
-  } else {
-    db.prepare(
-      `UPDATE clinics
-       SET name = ?, staff_name = ?, service_hours = ?, address = ?
-       WHERE id = ?`
-    ).run(
-      targetClinic.name,
-      targetClinic.staff_name,
-      targetClinic.service_hours,
-      targetClinic.address,
-      firstClinic.id
-    );
-
-    // Reassign any user pointing to removed legacy clinics, then remove extra clinics
-    db.prepare('UPDATE users SET clinic_id = ? WHERE clinic_id IS NULL OR clinic_id != ?').run(
-      firstClinic.id,
-      firstClinic.id
-    );
-    db.prepare('DELETE FROM clinics WHERE id != ?').run(firstClinic.id);
   }
 }
 
@@ -344,7 +344,7 @@ let sharedDb = null;
 
 export function getDb() {
   if (!sharedDb) {
-    sharedDb = createDatabase(defaultDbPath);
+    sharedDb = createDatabase(process.env.NODE_ENV==='test'?':memory:':defaultDbPath);
   }
   return sharedDb;
 }

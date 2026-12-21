@@ -8,6 +8,7 @@
       "excludeFiles": "{client/**,tests/**,_github_upload/**,data/**,*.png,*.svg,*.mp4}"
     }
   },
+  "crons": [{"path":"/api/cron/reminders","schedule":"* * * * *"}],
   "rewrites": [
     {
       "source": "/api/(.*)",

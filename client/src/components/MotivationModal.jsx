@@ -79,7 +79,7 @@ export default function MotivationModal({ data, onClose }) {
 
         <p className="muted" style={{ margin: '0 0 16px', fontSize: '0.82rem' }}>
           <Sparkles size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-          {motivation.phaseNote}
+          Konfirmasi minum obat berhasil disimpan.
         </p>
 
         <button className="btn btn-primary" onClick={onClose}>

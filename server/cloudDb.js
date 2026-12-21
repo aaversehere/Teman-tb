@@ -28,28 +28,25 @@ async function downloadLatestDbFromBlob() {
     }
     const arrayBuffer = await new Response(result.stream).arrayBuffer();
     const buf = Buffer.from(arrayBuffer);
-    return buf.length > 0 ? buf : null;
+    if (!buf.length || !result.blob.etag) throw Error('Database tidak lengkap');
+    return { buf, etag: result.blob.etag };
   } catch (err) {
     // BlobNotFoundError or store still empty on very first cold boot
     const msg = String(err?.message || '');
-    if (
-      err?.name === 'BlobNotFoundError' ||
-      msg.includes('not found') ||
-      msg.includes('404')
-    ) {
+    if (err?.name === 'BlobNotFoundError' || msg.includes('not found') || msg.includes('404')) {
       return null;
     }
-    console.error('Warning reading DB blob:', err);
-    return null;
+    throw err;
   }
 }
 
-async function uploadDbToBlob(filePath) {
+async function uploadDbToBlob(filePath, etag) {
   const buffer = fs.readFileSync(filePath);
   await put(BLOB_DB_PATHNAME, buffer, {
     access: 'private',
     addRandomSuffix: false,
-    allowOverwrite: true,
+    allowOverwrite: Boolean(etag),
+    ifMatch: etag,
     contentType: 'application/vnd.sqlite3',
   });
 }
@@ -72,13 +69,16 @@ function removeTmpSqliteArtifacts(baseFile) {
  */
 export async function handleWithCloudDb(req, res, createAppFn) {
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    if (process.env.VERCEL && process.env.NODE_ENV !== 'test')
+      throw Error('Private Blob belum dikonfigurasi');
     const localDb = getDb();
     const app = createAppFn(localDb);
     return app(req, res);
   }
 
   return runExclusive(async () => {
-    const existingBuffer = await downloadLatestDbFromBlob();
+    const latest = await downloadLatestDbFromBlob();
+    const existingBuffer = latest?.buf;
     let needsInitialUpload = false;
 
     removeTmpSqliteArtifacts(TMP_DB_FILE);
@@ -90,14 +90,13 @@ export async function handleWithCloudDb(req, res, createAppFn) {
     }
 
     const db = createDatabase(TMP_DB_FILE);
+    const app = createAppFn(db);
     const syncedBuffer = fs.readFileSync(TMP_DB_FILE);
     const catalogChanged = !existingBuffer || !existingBuffer.equals(syncedBuffer);
-    const app = createAppFn(db);
-
     const method = String(req.method || 'GET').toUpperCase();
     const isMutatingMethod =
       method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
-    const isMutatingGet = method === 'GET' && String(req.url || '').includes('/ai-consult');
+    const isMutatingGet = method === 'GET' && /\/api\/(push\/key|cron\/reminders)/.test(req.url);
     const shouldPersist = needsInitialUpload || catalogChanged || isMutatingMethod || isMutatingGet;
 
     return new Promise((resolve) => {
@@ -114,16 +113,26 @@ export async function handleWithCloudDb(req, res, createAppFn) {
         }
         if (shouldPersist && res.statusCode < 500) {
           try {
-            await uploadDbToBlob(TMP_DB_FILE);
+            if (!existingBuffer || !existingBuffer.equals(fs.readFileSync(TMP_DB_FILE)))
+              await uploadDbToBlob(TMP_DB_FILE, latest?.etag);
           } catch (uploadErr) {
-            console.error('Failed to persist SQLite DB to Vercel Blob:', uploadErr);
+            console.error('Gagal menyimpan database', uploadErr.name);
+            return false;
           }
         }
       }
 
       res.end = function interceptedEnd(chunk, encoding, callback) {
-        finalizeDb().finally(() => {
-          origEnd(chunk, encoding, callback);
+        finalizeDb().then((ok) => {
+          if (ok === false && !res.headersSent) {
+            res.statusCode = 503;
+            res.removeHeader('Content-Length');
+            res.removeHeader('Set-Cookie');
+            res.setHeader('Content-Type', 'application/json');
+            origEnd(
+              JSON.stringify({ error: 'Perubahan belum tersimpan. Muat ulang dan coba kembali.' }),
+            );
+          } else origEnd(chunk, encoding, callback);
           resolve();
         });
         return res;

@@ -473,7 +473,7 @@ textarea {
   backdrop-filter: blur(10px);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 6px 2px calc(8px + env(safe-area-inset-bottom, 0px));
   z-index: 40;
 }
@@ -1449,3 +1449,6 @@ textarea {
     transform: scaleY(0.12);
   }
 }
+
+.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.auth-card label.field{font-size:.88rem;font-weight:600}

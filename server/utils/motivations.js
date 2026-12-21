@@ -22,7 +22,7 @@ const MOTIVATION_POOL = {
 /**
  * Return a contextual motivational message whenever a patient logs medication.
  */
-export function pickMotivationMessage({ percentage, streak, takenCount, phase = 'intensif' }) {
+export function pickMotivationMessage({ percentage, streak, takenCount }) {
   let pool = MOTIVATION_POOL.moderate;
   if (takenCount <= 1) {
     pool = MOTIVATION_POOL.firstDay;
@@ -33,15 +33,11 @@ export function pickMotivationMessage({ percentage, streak, takenCount, phase = 
   }
 
   const index = (takenCount + streak + percentage) % pool.length;
-  const phaseNote =
-    phase === 'lanjutan'
-      ? 'Anda sudah memasuki Fase Lanjutan — pertahankan hingga tuntas!'
-      : 'Fase Intensif adalah fondasi penting kesembuhan Anda.';
 
   return {
     title: streak >= 5 ? `Hebat! Streak ${streak} Hari Berturut-turut` : 'Obat Hari Ini Tercatat!',
     message: pool[index],
-    phaseNote,
+
     badge: percentage >= 95 ? 'Pejuang Patuh' : percentage >= 80 ? 'Konsisten' : 'Semangat Bangkit',
   };
 }

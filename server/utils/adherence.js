@@ -2,19 +2,14 @@
  * Format Date object or YYYY-MM-DD string to local YYYY-MM-DD.
  */
 export function getLocalDateStr(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 10);
 }
 
 /**
  * Shift a YYYY-MM-DD string by offsetDays (can be negative).
  */
 export function shiftDateStr(dateStr, offsetDays) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + offsetDays);
-  return getLocalDateStr(dt);
+  return new Date(Date.parse(dateStr) + offsetDays * 86400000).toISOString().slice(0, 10);
 }
 
 /**
@@ -22,33 +17,30 @@ export function shiftDateStr(dateStr, offsetDays) {
  */
 export function calculateAdherence({
   startDate,
+  registeredDate,
   totalTargetDays = 180,
   takenDates = [],
   todayStr = getLocalDateStr(),
 }) {
   const safeStart = startDate && startDate <= todayStr ? startDate : todayStr;
-  const [sy, sm, sd] = safeStart.split('-').map(Number);
-  const [ty, tm, td] = todayStr.split('-').map(Number);
-
-  const startMs = new Date(sy, sm - 1, sd).getTime();
-  const todayMs = new Date(ty, tm - 1, td).getTime();
-  const rawElapsed = Math.floor((todayMs - startMs) / 86400000) + 1;
-  const elapsedDays = Math.min(totalTargetDays, Math.max(1, rawElapsed));
-
+  const days = (date) => Math.floor((Date.parse(todayStr) - Date.parse(date)) / 86400000) + 1;
+  const elapsedDays = days(safeStart);
+  const trackingStart = registeredDate || safeStart;
+  const trackedDays = Math.max(1, days(trackingStart));
   const validTakenSet = new Set(
-    takenDates.filter((d) => typeof d === 'string' && d >= safeStart && d <= todayStr)
+    takenDates.filter((d) => typeof d === 'string' && d >= trackingStart && d <= todayStr),
   );
 
   const takenCount = validTakenSet.size;
-  const percentage = Math.min(100, Math.round((takenCount / elapsedDays) * 100));
-  const missedCount = Math.max(0, elapsedDays - takenCount);
+  const percentage = Math.min(100, Math.round((takenCount / trackedDays) * 100));
+  const missedCount = Math.max(0, trackedDays - takenCount);
   const remainingDays = Math.max(0, totalTargetDays - elapsedDays);
   const takenToday = validTakenSet.has(todayStr);
 
   // Compute current consecutive streak ending today (or yesterday if today isn't logged yet)
   let streak = 0;
   let cursor = takenToday ? todayStr : shiftDateStr(todayStr, -1);
-  while (cursor >= safeStart && validTakenSet.has(cursor)) {
+  while (cursor >= trackingStart && validTakenSet.has(cursor)) {
     streak += 1;
     cursor = shiftDateStr(cursor, -1);
   }
@@ -66,6 +58,8 @@ export function calculateAdherence({
   return {
     startDate: safeStart,
     todayStr,
+    trackedDays,
+    trackingStart,
     elapsedDays,
     totalTargetDays,
     takenCount,
@@ -77,4 +71,26 @@ export function calculateAdherence({
     statusLabel,
     statusLevel,
   };
+}
+
+export function validDate(date) {
+  return (
+    typeof date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) &&
+    shiftDateStr(date, 0) === date &&
+    date <= getLocalDateStr()
+  );
+}
+
+export function patientProgress(patient, takenDates) {
+  return calculateAdherence({
+    startDate: patient.treatment_start_date,
+    registeredDate: getLocalDateStr(new Date(patient.created_at)),
+    todayStr: patient.completed_at
+      ? getLocalDateStr(new Date(patient.completed_at))
+      : getLocalDateStr(),
+    totalTargetDays: patient.total_target_days || 180,
+    takenDates,
+  });
 }

@@ -23,7 +23,7 @@ const CATEGORIES = [
   'Pengertian TB',
   'Penularan & Fakta',
   'Pengobatan OAT',
-  'Pencegahan & TPT',
+  'Pencegahan',
   'Efek Samping',
   'Nutrisi & Pemulihan',
   'Batuk Efektif',
@@ -59,11 +59,11 @@ function getArticleVisualMeta(category) {
         gradient: 'linear-gradient(135deg, #115e59 0%, #14b8a6 100%)',
         subtitle: 'Fase Intensif, Lanjutan & Cegah TB-RO',
       };
-    case 'Pencegahan & TPT':
+    case 'Pencegahan':
       return {
         icon: ShieldPlus,
         gradient: 'linear-gradient(135deg, #0d9488 0%, #34d399 100%)',
-        subtitle: 'Lingkungan Sehat & TPT Keluarga',
+        subtitle: 'Lingkungan Rumah Sehat',
       };
     case 'Efek Samping':
       return {
@@ -126,7 +126,7 @@ export default function EducationPage() {
         </h2>
         <p className="muted" style={{ margin: '0 0 12px' }}>
           Pelajari materi lengkap seputar pengertian TB Paru, cara penularan, pengobatan OAT,
-          pencegahan & TPT keluarga, efek samping obat, nutrisi pemulihan, serta tonton 3 video
+          pencegahan di rumah, efek samping obat, nutrisi pemulihan, serta tonton 3 video
           panduan praktik kesehatan resmi.
         </p>
 
