@@ -89,11 +89,11 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
     loadPatients(false);
   }, [loadPatients]);
 
-  // Auto-sync every 15 seconds so newly submitted patient data appears automatically in Nurse Panel
+  // Auto-sync every 30 seconds while tab is visible so newly submitted patient data appears in Nurse Panel
   useEffect(() => {
     const interval = setInterval(() => {
-      loadPatients(true);
-    }, 15000);
+      if (!document.hidden) loadPatients(true);
+    }, 30000);
     return () => clearInterval(interval);
   }, [loadPatients]);
 

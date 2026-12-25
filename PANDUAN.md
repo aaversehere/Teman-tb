@@ -16,5 +16,5 @@ Gunakan Node.js 24. Jalankan `npm ci`, `npm ci --prefix client`, `npm test`, dan
 - Notifikasi berjalan otomatis lewat:
   1. **Penjadwal sisi klien + Service Worker** saat aplikasi aktif/background tab.
   2. **Web Push background** (saat aplikasi tertutup): server Node lokal memeriksa jadwal tiap 30 detik. Di Vercel, hubungi endpoint `GET /api/cron/reminders` tiap menit memakai layanan penjadwal eksternal (mis. `cron-job.org`) dengan header `Authorization: Bearer <CRON_SECRET>`.
-- Di Vercel, pastikan **Private Blob** sudah terhubung (`BLOB_READ_WRITE_TOKEN` tersedia di Production) agar akun pasien, riwayat minum obat, dan foto selfie tersimpan permanen. Variabel opsional tambahan: `VAPID_SUBJECT` (default `mailto:temantb2026@gmail.com`) dan `CRON_SECRET`.
-- Foto terkompresi disimpan dalam SQLite. Di Vercel, satu berkas database dipindahkan per permintaan. Pantau ukuran database dan uji pemulihan cadangan secara berkala.
+- Di Vercel, hubungkan **Supabase Postgres** (`POSTGRES_URL` / `DATABASE_URL`) sebagai database cloud utama agar akun pasien, riwayat minum obat, dan foto selfie tersimpan permanen tanpa limit operasi Vercel Blob. Kode otomatis memprioritaskan Postgres dibanding `BLOB_READ_WRITE_TOKEN` bila keduanya ada. Variabel opsional tambahan: `VAPID_SUBJECT` (default `mailto:temantb2026@gmail.com`) dan `CRON_SECRET`.
+- Foto terkompresi disimpan dalam database SQLite (lokal `data/teman-tb.sqlite`, cloud di tabel `teman_tb_sqlite_store` pada Supabase Postgres). Pantau ukuran database dan uji pemulihan cadangan secara berkala.

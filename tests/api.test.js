@@ -8,11 +8,20 @@ import { calculateAdherence, getLocalDateStr, shiftDateStr } from '../server/uti
 
 import { provisionStaff, hashPassword } from '../server/security.js';
 import { sendDue } from '../server/push.js';
+import {
+  buildPgPoolConfig,
+  downloadLatestDbFromPostgres,
+  uploadDbToPostgres,
+} from '../server/cloudDb.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 process.env.NODE_ENV = 'test';
 delete process.env.BLOB_READ_WRITE_TOKEN;
+delete process.env.POSTGRES_URL;
+delete process.env.POSTGRES_PRISMA_URL;
+delete process.env.DATABASE_URL;
+delete process.env.POSTGRES_URL_NON_POOLING;
 delete process.env.STAFF_ACCOUNTS;
 function startTestServer() {
   const db = createDatabase(':memory:');
@@ -304,4 +313,61 @@ test('Push reminders use WIB, retry failure, avoid duplicates and stop on comple
   db.exec("UPDATE users SET completed_at='2026-03-03'");
   assert.equal((await due('2026-03-04T00:00Z')).sent, 0);
   db.close();
+});
+
+test('Supabase Postgres cloudDb helpers normalize URL and enforce optimistic versioning', async () => {
+  const remoteCfg = buildPgPoolConfig(
+    'postgres://user:pass@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true&supa=base-pooler.x',
+  );
+  assert.equal(remoteCfg.connectionString.includes('sslmode'), false);
+  assert.equal(remoteCfg.connectionString.includes('pgbouncer'), false);
+  assert.equal(remoteCfg.connectionString.includes('supa='), false);
+  assert.deepEqual(remoteCfg.ssl, { rejectUnauthorized: false });
+
+  const localCfg = buildPgPoolConfig('postgres://user:pass@localhost:5432/postgres?sslmode=disable');
+  assert.equal(localCfg.ssl, false);
+
+  let row = null;
+  const mockPool = {
+    async query(sql, params = []) {
+      const q = String(sql);
+      if (q.includes('CREATE TABLE')) return { rows: [], rowCount: 0 };
+      if (q.startsWith('SELECT db_data, version')) {
+        return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+      }
+      if (q.includes('INSERT INTO teman_tb_sqlite_store')) {
+        if (row) return { rows: [], rowCount: 0 };
+        row = { db_data: Buffer.from(params[0]), version: 1 };
+        return { rows: [{ version: 1 }], rowCount: 1 };
+      }
+      if (q.includes('UPDATE teman_tb_sqlite_store')) {
+        if (!row || row.version !== params[1]) return { rows: [], rowCount: 0 };
+        row = { db_data: Buffer.from(params[0]), version: row.version + 1 };
+        return { rows: [{ version: row.version }], rowCount: 1 };
+      }
+      throw new Error('Unexpected SQL: ' + q);
+    },
+  };
+
+  assert.equal(await downloadLatestDbFromPostgres(mockPool), null);
+  const tmpFile = path.join(os.tmpdir(), 'teman-tb-pg-test-' + Date.now() + '.sqlite');
+  try {
+    fs.writeFileSync(tmpFile, Buffer.from('sqlite-v1'));
+    assert.equal(await uploadDbToPostgres(mockPool, tmpFile, null), 1);
+    await assert.rejects(() => uploadDbToPostgres(mockPool, tmpFile, null));
+
+    const snap1 = await downloadLatestDbFromPostgres(mockPool);
+    assert.equal(snap1.version, 1);
+    assert.equal(snap1.buf.toString(), 'sqlite-v1');
+
+    fs.writeFileSync(tmpFile, Buffer.from('sqlite-v2'));
+    assert.equal(await uploadDbToPostgres(mockPool, tmpFile, 1), 2);
+    await assert.rejects(() => uploadDbToPostgres(mockPool, tmpFile, 1));
+
+    const snap2 = await downloadLatestDbFromPostgres(mockPool);
+    assert.equal(snap2.version, 2);
+    assert.equal(snap2.buf.toString(), 'sqlite-v2');
+  } finally {
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  }
 });

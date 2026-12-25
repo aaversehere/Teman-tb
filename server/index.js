@@ -13,6 +13,7 @@ import { createStaffRouter } from './routes/staff.js';
 
 export function createApp(db) {
   const app = express();
+  if (process.env.VERCEL) app.set('trust proxy', 1);
   if (process.env.STAFF_ACCOUNTS !== undefined) provisionStaff(db);
   else ensureDefaultStaff(db);
   const auth = authenticate(db);
