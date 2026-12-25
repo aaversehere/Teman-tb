@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, BellRing, BookOpen, ShieldPlus } from 'lucide-react';
+import { Activity, BellRing, BookOpen, Eye, EyeOff, ShieldPlus } from 'lucide-react';
 import { api } from '../api/client.js';
 
 const DEFAULT_CLINICS = [{ id: 1, name: 'Puskesmas Karang Setra' }];
@@ -11,6 +11,7 @@ export default function AuthPage({ onLogin }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [needsBirth, setNeedsBirth] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const staff = role === 'staff',
     register = mode === 'register',
     activate = mode === 'activate';
@@ -102,10 +103,10 @@ export default function AuthPage({ onLogin }) {
                 marginBottom: 4,
               }}
             >
-              <ShieldPlus size={18} /> Bukti foto opsional
+              <ShieldPlus size={18} /> Bukti Foto Selfie Ber-Timemark
             </div>
             <div style={{ fontSize: '0.82rem', opacity: 0.9, lineHeight: 1.45 }}>
-              Tambahkan selfie dengan tanggal dan jam saat konfirmasi.
+              Konfirmasi minum obat dilengkapi kamera selfie dengan stempel tanggal dan jam WIB.
             </div>
           </div>
 
@@ -152,10 +153,11 @@ export default function AuthPage({ onLogin }) {
             {['patient', 'staff'].map((r) => (
               <button
                 key={r}
+                type="button"
                 className={role === r ? 'active' : ''}
                 onClick={() => change('login', r)}
               >
-                {r === 'patient' ? 'Pasien TB' : 'Petugas'}
+                {r === 'patient' ? 'Pasien TB' : 'Panel Perawat'}
               </button>
             ))}
           </div>
@@ -237,22 +239,45 @@ export default function AuthPage({ onLogin }) {
             )}
             <label className="field">
               Kata sandi {mode !== 'login' && '(minimal 8 karakter)'}
-              <input
-                className="input"
-                type="password"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                name="password"
-                required
-                minLength={8}
-                maxLength={128}
-              />
+              <div style={{ position: 'relative' }}>
+                <input
+                  className="input"
+                  style={{ paddingRight: 44 }}
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  name="password"
+                  required
+                  minLength={8}
+                  maxLength={128}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                  style={{
+                    position: 'absolute',
+                    right: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#64748b',
+                    cursor: 'pointer',
+                    padding: 4,
+                    display: 'grid',
+                    placeItems: 'center',
+                  }}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
             </label>
             {error && (
               <p className="alert-error" role="alert">
                 {error}
               </p>
             )}
-            <button className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
               {busy
                 ? 'Memproses…'
                 : register
@@ -266,15 +291,15 @@ export default function AuthPage({ onLogin }) {
             <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
               {mode === 'login' ? (
                 <>
-                  <button className="btn btn-outline" onClick={() => change('register')}>
+                  <button type="button" className="btn btn-outline" onClick={() => change('register')}>
                     Daftar sebagai pasien
                   </button>
-                  <button className="btn btn-outline" onClick={() => change('activate')}>
+                  <button type="button" className="btn btn-outline" onClick={() => change('activate')}>
                     Aktivasi akun lama
                   </button>
                 </>
               ) : (
-                <button className="btn btn-outline" onClick={() => change('login')}>
+                <button type="button" className="btn btn-outline" onClick={() => change('login')}>
                   Kembali ke login
                 </button>
               )}

@@ -26,10 +26,16 @@ function startTestServer() {
   });
 }
 
-test('Fresh database starts 100% clean with zero demo accounts and zero history', async () => {
+test('Fresh database starts clean with 1 default nurse account and zero patient data', async () => {
   const { server, db, baseUrl } = await startTestServer();
   try {
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM users').get().c, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='patient'").get().c, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='staff'").get().c, 1);
+    const defaultStaff = db
+      .prepare("SELECT email, clinic_id FROM users WHERE role='staff'")
+      .get();
+    assert.equal(defaultStaff.email, 'temantb2026@gmail.com');
+    assert.equal(defaultStaff.clinic_id, 1);
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM medication_logs').get().c, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM symptom_logs').get().c, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM ai_consultations').get().c, 0);
@@ -37,6 +43,32 @@ test('Fresh database starts 100% clean with zero demo accounts and zero history'
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM tpt_medication_logs').get().c, 0);
 
     assert.equal((await fetch(baseUrl + '/api/staff/patients')).status, 401);
+
+    const badLogin = await fetch(baseUrl + '/api/auth/login-staff', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'other@example.org', password: 'WrongPassword123' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    const okLogin = await fetch(baseUrl + '/api/auth/login-staff', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'temantb2026@gmail.com', password: 'Temantb123@' }),
+    });
+    assert.equal(okLogin.status, 200);
+    const staffData = await okLogin.json();
+    assert.equal(staffData.user.role, 'staff');
+
+    // Verify idempotency: recreating app preserves staff row & existing session
+    const cookie = okLogin.headers.get('set-cookie').split(';')[0];
+    const eduBefore = db.prepare('SELECT * FROM education_articles ORDER BY id').all();
+    const staffBefore = db.prepare("SELECT id, email FROM users WHERE role='staff'").get();
+    createApp(db);
+    assert.deepEqual(db.prepare('SELECT * FROM education_articles ORDER BY id').all(), eduBefore);
+    assert.deepEqual(db.prepare("SELECT id, email FROM users WHERE role='staff'").get(), staffBefore);
+    const sessionCheck = await fetch(baseUrl + '/api/auth/session', { headers: { cookie } });
+    assert.equal(sessionCheck.status, 200);
   } finally {
     server.close();
   }
@@ -186,6 +218,17 @@ test('Patient, staff, activation, reports, optional photos and clinic boundaries
   const photo =
     'data:image/jpeg;base64,' +
     fs.readFileSync('client/public/logo-teman-tb.jpg').toString('base64');
+  // Patient login normalizes extra spaces and case
+  await request('auth/login-patient', '', { full_name: '  nama   tes  ', password });
+  // Reminder update resets sent_day so new time can trigger today
+  db.prepare("UPDATE subscriptions SET sent_day=? WHERE patient_id=?").run(today, user.id);
+  await request(root + '/reminder', patient, { reminder_time: '08:30' }, 200, 'PUT');
+  assert.equal(
+    db.prepare('SELECT sent_day FROM subscriptions WHERE patient_id=?').get(user.id).sent_day,
+    null,
+  );
+  // Selfie photo is mandatory
+  await request(root + '/take-medication', patient, {}, 400);
   await request(root + '/take-medication', patient, { photo: 'bad' }, 400);
   const {
     data: { adherence, log },
@@ -221,7 +264,7 @@ test('Patient, staff, activation, reports, optional photos and clinic boundaries
   assert.equal(db.prepare('SELECT count(*) n FROM subscriptions').get().n, 0);
   await request(proof, patient, undefined, 404);
   assert.equal((await request(profile, staff)).data.medicationLogs.length, 1);
-  await request(root + '/take-medication', patient, {}, 409);
+  await request(root + '/take-medication', patient, { photo }, 409);
   const id = db
     .prepare("INSERT INTO users(role,full_name,clinic_id,created_at) VALUES('patient','Lama',1,?)")
     .run(new Date().toISOString()).lastInsertRowid;
@@ -233,7 +276,7 @@ test('Patient, staff, activation, reports, optional photos and clinic boundaries
   const { cookie } = await request('auth/activate', '', { code, password });
   await request('auth/activate', '', { code, password }, 400);
   await request(proof, cookie, undefined, 404);
-  await request('patient/' + id + '/take-medication', cookie, {}, 201);
+  await request('patient/' + id + '/take-medication', cookie, { photo }, 201);
   await request('auth/logout', cookie, {});
   await request('patient/' + id + '/dashboard', cookie, undefined, 401);
   await request('auth/login-patient', '', { full_name: 'Lama', password });

@@ -61,18 +61,21 @@ export function createPatientRouter(db) {
         motivation: { title: 'Sudah tercatat', message: 'Konfirmasi hari ini sudah tersimpan.' },
       });
     const { photo, notes } = req.body || {};
-    let jpeg;
-    if (photo) {
-      if (typeof photo !== 'string' || !photo.startsWith('data:image/jpeg;base64,'))
-        return res.sendStatus(400);
-      jpeg = Buffer.from(photo.slice(23), 'base64');
-      if (
-        jpeg.length > 350000 ||
-        jpeg.length < 100 ||
-        jpeg.readUIntBE(0, 3) !== 0xffd8ff ||
-        jpeg.readUInt16BE(jpeg.length - 2) !== 0xffd9
-      )
-        return res.status(400).json({ error: 'Foto tidak valid atau terlalu besar.' });
+    if (!photo || typeof photo !== 'string' || !photo.startsWith('data:image/jpeg;base64,')) {
+      return res.status(400).json({
+        error: 'Foto selfie dengan timemark tanggal dan jam wajib diambil sebagai bukti minum obat.',
+      });
+    }
+    const jpeg = Buffer.from(photo.slice(23), 'base64');
+    if (
+      jpeg.length > 350000 ||
+      jpeg.length < 100 ||
+      jpeg.readUIntBE(0, 3) !== 0xffd8ff ||
+      jpeg.readUInt16BE(jpeg.length - 2) !== 0xffd9
+    ) {
+      return res.status(400).json({
+        error: 'Foto selfie tidak valid atau terlalu besar. Silakan ambil ulang foto.',
+      });
     }
     const adherence = patientProgress(patient, [
       ...medicationLogs.filter((l) => l.status === 'taken').map((l) => l.log_date),
@@ -94,7 +97,7 @@ export function createPatientRouter(db) {
           motivation.message,
           String(notes || ''),
         ).lastInsertRowid;
-      if (jpeg) db.prepare('INSERT INTO evidence VALUES(?,?)').run(logId, jpeg);
+      db.prepare('INSERT INTO evidence VALUES(?,?)').run(logId, jpeg);
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
@@ -122,6 +125,10 @@ export function createPatientRouter(db) {
     if (result.changes === 0) {
       return res.status(404).json({ error: 'Pasien tidak ditemukan.' });
     }
+
+    db.prepare('UPDATE subscriptions SET sent_day = NULL WHERE patient_id = ?').run(
+      Number(req.params.id),
+    );
 
     res.json({ ok: true });
   });

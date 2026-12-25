@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { authenticate, provisionStaff } from './security.js';
+import { authenticate, ensureDefaultStaff, provisionStaff } from './security.js';
 import { installPush, sendDue } from './push.js';
 import { getDb } from './db.js';
 import { createAuthRouter } from './routes/auth.js';
@@ -14,6 +14,7 @@ import { createStaffRouter } from './routes/staff.js';
 export function createApp(db) {
   const app = express();
   if (process.env.STAFF_ACCOUNTS !== undefined) provisionStaff(db);
+  else ensureDefaultStaff(db);
   const auth = authenticate(db);
   app.use(express.json({ limit: '500kb' }));
   app.use((req, res, next) => {

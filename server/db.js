@@ -124,6 +124,9 @@ export function createDatabase(dbFilePath) {
 
   ensureUserColumns(db);
   if (!db.prepare('PRAGMA table_info(users)').all().some(c=>c.name==='completed_at')) db.exec('ALTER TABLE users ADD COLUMN completed_at TEXT');
+  if (db.prepare("SELECT 1 FROM users WHERE role = 'patient' AND clinic_id IS NULL LIMIT 1").get()) {
+    db.exec("UPDATE users SET clinic_id = 1 WHERE role = 'patient' AND clinic_id IS NULL");
+  }
   db.exec(`
     PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS credentials (
@@ -256,7 +259,11 @@ function ensureEducationColumns(db) {
 }
 
 function syncEducationCatalog(db) {
-  const findByTitle = db.prepare('SELECT id FROM education_articles WHERE title = ?');
+  const findByTitle = db.prepare(`
+    SELECT id, category, title, summary, content, read_minutes,
+           video_duration, video_url, video_scenes, sort_order
+    FROM education_articles WHERE title = ?
+  `);
   const updateEdu = db.prepare(`
     UPDATE education_articles
     SET category = ?, summary = ?, content = ?, read_minutes = ?,
@@ -281,19 +288,33 @@ function syncEducationCatalog(db) {
 
   EDUCATION_CATALOG.forEach((item, index) => {
     const scenesJson = JSON.stringify(item.video_scenes || []);
+    const videoDuration = item.video_duration || 60;
+    const videoUrl = item.video_url || '';
+    const sortOrder = index + 1;
     const existing = findByTitle.get(item.title);
     if (existing) {
-      updateEdu.run(
-        item.category,
-        item.summary,
-        item.content,
-        item.read_minutes,
-        item.video_duration || 60,
-        item.video_url || '',
-        scenesJson,
-        index + 1,
-        existing.id
-      );
+      const unchanged =
+        existing.category === item.category &&
+        existing.summary === item.summary &&
+        existing.content === item.content &&
+        existing.read_minutes === item.read_minutes &&
+        existing.video_duration === videoDuration &&
+        (existing.video_url || '') === videoUrl &&
+        (existing.video_scenes || '[]') === scenesJson &&
+        existing.sort_order === sortOrder;
+      if (!unchanged) {
+        updateEdu.run(
+          item.category,
+          item.summary,
+          item.content,
+          item.read_minutes,
+          videoDuration,
+          videoUrl,
+          scenesJson,
+          sortOrder,
+          existing.id
+        );
+      }
     } else {
       insertEdu.run(
         item.category,
@@ -301,10 +322,10 @@ function syncEducationCatalog(db) {
         item.summary,
         item.content,
         item.read_minutes,
-        item.video_duration || 60,
-        item.video_url || '',
+        videoDuration,
+        videoUrl,
         scenesJson,
-        index + 1
+        sortOrder
       );
     }
   });

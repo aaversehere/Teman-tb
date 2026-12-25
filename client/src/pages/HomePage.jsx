@@ -22,11 +22,19 @@ export default function HomePage({ dashboard, onNavigate, onTakeMedication, taki
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 6,
               marginBottom: 8,
             }}
           >
-            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569' }}>
+            <span
+              className="badge badge-teal"
+              style={{ fontSize: '0.88rem', fontWeight: 800, padding: '6px 12px' }}
+            >
               Hari ke-{adherence.elapsedDays} / {adherence.totalTargetDays}
+            </span>
+            <span className="muted" style={{ fontSize: '0.76rem' }}>
+              Mulai: {patient.treatment_start_date || adherence.startDate}
             </span>
           </div>
 
@@ -126,7 +134,7 @@ export default function HomePage({ dashboard, onNavigate, onTakeMedication, taki
               {patient.completed_at
                 ? 'Lihat riwayat'
                 : window.Notification?.permission === 'granted'
-                  ? 'Pukul ' + patient.reminder_time + ' WIB'
+                  ? 'Aktif · Pukul ' + patient.reminder_time + ' WIB'
                   : 'Aktifkan notifikasi'}
             </div>
           </div>

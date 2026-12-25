@@ -40,7 +40,7 @@ export const EDUCATION_CATALOG = [
   },
 
   // =========================================================================
-  // 2. MATERI EDUKASI BACAAN LENGKAP TB PARU (PENGERTIAN, OAT, TPT, NUTRISI, DLL)
+  // 2. MATERI EDUKASI BACAAN LENGKAP TB PARU (PENGERTIAN, OAT, PENCEGAHAN, NUTRISI, DLL)
   // =========================================================================
   {
     category: 'Pengertian TB',

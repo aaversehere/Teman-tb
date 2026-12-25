@@ -116,7 +116,7 @@ export async function handleWithCloudDb(req, res, createAppFn) {
             if (!existingBuffer || !existingBuffer.equals(fs.readFileSync(TMP_DB_FILE)))
               await uploadDbToBlob(TMP_DB_FILE, latest?.etag);
           } catch (uploadErr) {
-            console.error('Gagal menyimpan database', uploadErr.name);
+            console.error('Gagal menyimpan database', uploadErr?.name, uploadErr?.message);
             return false;
           }
         }

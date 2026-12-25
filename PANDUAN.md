@@ -2,18 +2,19 @@
 
 Gunakan Node.js 24. Jalankan `npm ci`, `npm ci --prefix client`, `npm test`, dan `npm run build`. Buat cadangan privat database sebelum rilis. Server lokal menggunakan `data/teman-tb.sqlite`. Jalankan `npm start` untuk aplikasi hasil build di http://localhost:3001.
 
-## Akun petugas
+## Akun Petugas (Panel Perawat Tunggal)
 
-1. Periksa ID puskesmas melalui `GET /api/clinics`. Di terminal pribadi jalankan `npm run staff -- "Nama Petugas" nama@example.org 1` dengan identitas dan ID yang benar. Perintah ini menghasilkan kata sandi acak dan konfigurasi, tanpa mengubah database.
-2. Sampaikan kata sandi hanya kepada pemilik akun. Masukkan JSON ke variabel lingkungan server `STAFF_ACCOUNTS`. Di PowerShell lokal gunakan `$env:STAFF_ACCOUNTS = Read-Host 'Tempel JSON daftar petugas'` sebelum menjalankan server. Jangan simpan rahasia dalam Git atau variabel VITE.
-3. Gabungkan semua objek petugas dalam **satu array**. Saat konfigurasi ini tersedia, setiap akun petugas yang tidak tercantum kehilangan akses. Gunakan `[]` untuk menonaktifkan semua petugas. Untuk mengganti kata sandi, ganti entri untuk email yang sama. Mulai ulang server atau deploy ulang. Pastikan akun masuk ke puskesmas yang benar.
-4. Untuk pasien lama, buka Kontrol Penuh, verifikasi identitas, lalu pilih **Buat kode aktivasi**. Sampaikan kode secara pribadi. Pasien memilih **Aktivasi akun lama** dan membuat kata sandi dalam 15 menit. Kode baru membatalkan kode sebelumnya.
-5. Setelah pengobatan benar-benar selesai, pilih **Selesaikan Pengobatan**. Tindakan ini menghapus foto di database aktif secara permanen serta menghentikan pengingat. Riwayat minum obat tetap ada. Kelola masa simpan cadangan secara terpisah.
+1. Aplikasi secara otomatis menyiapkan **1 akun petugas tunggal** (`temantb2026@gmail.com` / `Temantb123@`) untuk Puskesmas Karang Setra (`clinic_id = 1`) dan menonaktifkan pendaftaran petugas baru (`/api/auth/register-staff` mengembalikan `404`).
+2. Untuk mengganti kredensial tanpa mengubah kode, atur variabel lingkungan privat `STAFF_EMAIL`, `STAFF_PASSWORD`, dan `STAFF_NAME` (opsional), atau gunakan `STAFF_ACCOUNTS` berisi JSON array dari perintah `npm run staff -- "Nama Petugas" nama@example.org 1`.
+3. Untuk pasien lama yang belum memiliki kata sandi, buka **Kontrol Penuh**, verifikasi identitas, lalu pilih **Buat kode aktivasi**. Sampaikan kode secara pribadi. Pasien memilih **Aktivasi akun lama** dan membuat kata sandi dalam 15 menit.
+4. Setelah pengobatan benar-benar selesai, pilih **Selesaikan Pengobatan**. Tindakan ini menghapus foto bukti pasien di database aktif secara permanen dan menghentikan pengingat. Riwayat minum obat tetap tersimpan.
 
-## Pengingat, kamera dan Vercel
+## Pengingat, Kamera Selfie Wajib & Vercel
 
-- Gunakan HTTPS atau localhost. Buka Pengingat, simpan jam WIB, tekan **Aktifkan notifikasi harian**, lalu izinkan notifikasi. Setiap perangkat perlu diaktifkan. Izin kamera hanya diperlukan bila memilih selfie. Timemark memakai jam perangkat dalam WIB.
-- Server Node yang terus berjalan mengecek jadwal tiap 30 detik. Di Vercel, hubungkan **Private Blob** melalui `BLOB_READ_WRITE_TOKEN`, isi `STAFF_ACCOUNTS`, `VAPID_SUBJECT` (alamat kontak seperti mailto:admin@example.org), serta `CRON_SECRET` dengan nilai acak privat. Kunci Web Push dibuat otomatis dan disimpan di database. Jangan mengganti database tanpa memindahkan kunci.
-- Jadwal di `vercel.json` memanggil `GET /api/cron/reminders` setiap menit. Gunakan paket yang mendukung frekuensi ini. Jika memakai penjadwal eksternal, hilangkan entri crons dan panggil endpoint tiap menit dengan header `Authorization: Bearer <CRON_SECRET>`. Gunakan satu penjadwal.
-- Uji pada akun percobaan yang belum mengonfirmasi hari ini. Atur waktu dua menit ke depan, aktifkan pengingat, tutup aplikasi dan periksa notifikasi. Ketuk notifikasi, konfirmasi, lalu pastikan tidak ada duplikat. Perangkat dan jaringan dapat menunda penerimaan.
-- Foto terkompresi disimpan dalam SQLite. Di Vercel, satu berkas database dipindahkan per permintaan. Pantau ukuran, biaya dan waktu respons sebelum menambah jumlah pasien. Jika penulisan berbenturan, muat ulang dan coba lagi. Uji pemulihan cadangan di lingkungan terpisah.
+- Konfirmasi minum obat **wajib** mengambil foto selfie menggunakan kamera perangkat. Stempel tanggal & jam WIB (`Teman TB • Bukti Minum Obat`) otomatis tercetak pada foto, dan foto bukti dapat dilihat langsung di dalam aplikasi melalui modal **Lihat Foto**.
+- Gunakan HTTPS atau localhost. Buka tab **Pengingat**, simpan jam WIB, tekan **Aktifkan Notifikasi Harian**, lalu izinkan notifikasi di perangkat. Gunakan tombol **Uji Notifikasi Sekarang** untuk memastikan notifikasi tampil.
+- Notifikasi berjalan otomatis lewat:
+  1. **Penjadwal sisi klien + Service Worker** saat aplikasi aktif/background tab.
+  2. **Web Push background** (saat aplikasi tertutup): server Node lokal memeriksa jadwal tiap 30 detik. Di Vercel, hubungi endpoint `GET /api/cron/reminders` tiap menit memakai layanan penjadwal eksternal (mis. `cron-job.org`) dengan header `Authorization: Bearer <CRON_SECRET>`.
+- Di Vercel, pastikan **Private Blob** sudah terhubung (`BLOB_READ_WRITE_TOKEN` tersedia di Production) agar akun pasien, riwayat minum obat, dan foto selfie tersimpan permanen. Variabel opsional tambahan: `VAPID_SUBJECT` (default `mailto:temantb2026@gmail.com`) dan `CRON_SECRET`.
+- Foto terkompresi disimpan dalam SQLite. Di Vercel, satu berkas database dipindahkan per permintaan. Pantau ukuran database dan uji pemulihan cadangan secara berkala.

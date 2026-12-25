@@ -57,7 +57,7 @@ function getArticleVisualMeta(category) {
       return {
         icon: Pill,
         gradient: 'linear-gradient(135deg, #115e59 0%, #14b8a6 100%)',
-        subtitle: 'Fase Intensif, Lanjutan & Cegah TB-RO',
+        subtitle: 'Panduan Minum Obat & Cegah TB-RO',
       };
     case 'Pencegahan':
       return {

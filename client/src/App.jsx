@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LogOut } from 'lucide-react';
+import { BellRing, LogOut } from 'lucide-react';
 import { api } from './api/client.js';
+import {
+  ensurePushSubscription,
+  getNotificationPermission,
+  getWibDateStr,
+  getWibTimeStr,
+  playGentleChime,
+  showLocalNotification,
+} from './utils/notifications.js';
 import BottomNav, { NAV_ITEMS } from './components/BottomNav.jsx';
 import MotivationModal from './components/MotivationModal.jsx';
 import AuthPage from './pages/AuthPage.jsx';
@@ -16,6 +24,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(true);
   const [dose, setDose] = useState(null);
+  const [reminderDue, setReminderDue] = useState(false);
   useEffect(() => {
     ['teman_tb_session_user', 'teman_tb_session_v2', 'teman_tb_session_v3'].forEach((k) =>
       localStorage.removeItem(k),
@@ -58,6 +67,47 @@ export default function App() {
     }
   }, [user, loadDashboard]);
 
+  // Auto-sync push subscription & run client-side WIB reminder scheduler while patient app is active
+  useEffect(() => {
+    if (user?.role !== 'patient' || !dashboard?.patient || dashboard.patient.completed_at) {
+      setReminderDue(false);
+      return undefined;
+    }
+
+    if (getNotificationPermission() === 'granted') {
+      ensurePushSubscription(api).catch(() => {});
+    }
+
+    const patient = dashboard.patient;
+    const checkSchedule = () => {
+      const takenToday = Boolean(dashboard.adherence?.takenToday);
+      const reminderTime = patient.reminder_time || '07:00';
+      const nowTime = getWibTimeStr();
+      const todayWib = getWibDateStr();
+      const isDue = !takenToday && nowTime >= reminderTime;
+      setReminderDue(isDue);
+
+      if (isDue) {
+        const storageKey = `ttb_notified_${patient.id}_${todayWib}_${reminderTime}`;
+        if (!localStorage.getItem(storageKey)) {
+          localStorage.setItem(storageKey, '1');
+          playGentleChime();
+          if (getNotificationPermission() === 'granted') {
+            showLocalNotification({
+              title: 'Pengingat Minum Obat TB',
+              body: `Jadwal pukul ${reminderTime} WIB telah tiba. Yuk konfirmasi minum obat dengan foto selfie!`,
+              tag: `obat-${todayWib}-${reminderTime}`,
+            });
+          }
+        }
+      }
+    };
+
+    checkSchedule();
+    const timer = setInterval(checkSchedule, 15000);
+    return () => clearInterval(timer);
+  }, [user, dashboard]);
+
   function handleLogin(loggedInUser) {
     setUser(loggedInUser);
     setActiveTab('home');
@@ -73,7 +123,7 @@ export default function App() {
       }
     }
     setDose(null);
-
+    setReminderDue(false);
     setUser(null);
     setDashboard(null);
     setMotivationModal(null);
@@ -85,6 +135,7 @@ export default function App() {
     try {
       const result = await api.takeMedication(user.id, dose, photo);
       setMotivationModal(result);
+      setReminderDue(false);
       await loadDashboard(user.id);
     } finally {
       setTakingMed(false);
@@ -223,6 +274,44 @@ export default function App() {
           </div>
         ) : dashboard ? (
           <>
+            {reminderDue && !dashboard.patient.completed_at && (
+              <div className="content" style={{ paddingBottom: 0 }}>
+                <div
+                  className="card"
+                  role="alert"
+                  style={{
+                    background: 'linear-gradient(135deg, #fef3c7 0%, #fffbeb 100%)',
+                    borderColor: '#f59e0b',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <BellRing size={20} color="#b45309" />
+                    <div>
+                      <div style={{ fontWeight: 800, color: '#92400e', fontSize: '0.92rem' }}>
+                        Waktunya Minum Obat TB!
+                      </div>
+                      <div style={{ fontSize: '0.8rem', color: '#78350f' }}>
+                        Jadwal pukul {dashboard.patient.reminder_time} WIB. Ambil selfie sebagai
+                        bukti minum obat hari ini.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ width: 'auto' }}
+                    onClick={() => setDose('Dicatat dari Pengingat Teman TB')}
+                  >
+                    Konfirmasi Sekarang
+                  </button>
+                </div>
+              </div>
+            )}
             {activeTab === 'home' && (
               <HomePage
                 dashboard={dashboard}

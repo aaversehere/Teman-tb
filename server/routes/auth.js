@@ -1,4 +1,12 @@
-import { authenticate, hashPassword, validPassword, verify, session, digest } from '../security.js';
+import {
+  authenticate,
+  cookieOptions,
+  hashPassword,
+  validPassword,
+  verify,
+  session,
+  digest,
+} from '../security.js';
 import { validDate } from '../utils/adherence.js';
 import { rateLimit } from 'express-rate-limit';
 const limit = rateLimit({
@@ -9,13 +17,20 @@ const limit = rateLimit({
 });
 import express from 'express';
 
+function normalizeName(v) {
+  return String(v || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
 export function createAuthRouter(db) {
   const router = express.Router();
 
   router.get('/session', authenticate(db), (req, res) => res.json({ user: req.user }));
   router.post('/logout', authenticate(db), (req, res) => {
     db.prepare('DELETE FROM sessions WHERE digest=?').run(req.digest);
-    res.clearCookie('ttb').json({ ok: true });
+    const { secure } = cookieOptions(req);
+    res.clearCookie('ttb', { httpOnly: true, sameSite: 'lax', secure }).json({ ok: true });
   });
   router.use((req, res, next) =>
     ['/login-patient', '/login-staff', '/register-patient', '/activate'].includes(req.path)
@@ -39,7 +54,7 @@ export function createAuthRouter(db) {
       clinic_id = 1,
     } = req.body || {};
 
-    const cleanName = String(full_name || '').trim();
+    const cleanName = normalizeName(full_name);
     if (cleanName.length < 2) {
       return res.status(400).json({ error: 'Nama lengkap minimal 2 karakter.' });
     }
@@ -50,11 +65,9 @@ export function createAuthRouter(db) {
     }
 
     const existing = db
-      .prepare(
-        `SELECT id FROM users
-         WHERE role = 'patient' AND LOWER(TRIM(full_name)) = LOWER(?) AND birth_date = ?`,
-      )
-      .get(cleanName, cleanBirthDate);
+      .prepare("SELECT id, full_name FROM users WHERE role = 'patient' AND birth_date = ?")
+      .all(cleanBirthDate)
+      .find((r) => normalizeName(r.full_name).toLowerCase() === cleanName.toLowerCase());
 
     if (existing) {
       return res.status(409).json({
@@ -86,7 +99,7 @@ export function createAuthRouter(db) {
         new Date().toISOString(),
       );
     db.prepare('INSERT INTO credentials(user_id,password_hash) VALUES(?,?)').run(id, hash);
-    return session(db, res, id, 201);
+    return session(db, res, id, 201, req);
   });
   router.post('/activate', (req, res) => {
     const { password, code } = req.body;
@@ -104,29 +117,63 @@ export function createAuthRouter(db) {
     db.prepare(
       'UPDATE credentials SET password_hash=?,activation_hash=NULL,expires=NULL WHERE user_id=?',
     ).run(hashPassword(password), row.user_id);
-    session(db, res, row.user_id);
+    session(db, res, row.user_id, 200, req);
   });
-  for (const role of ['patient', 'staff']) {
-    router.post('/login-' + role, (req, res) => {
-      const { full_name, email, password, birth_date } = req.body;
-      const staff = role === 'staff';
-      const rows = db
-        .prepare(
-          'SELECT id,password_hash,birth_date FROM users JOIN credentials ON id=user_id WHERE role=? AND lower(trim(' +
-            (staff ? 'email' : 'full_name') +
-            '))=lower(?)',
-        )
-        .all(role, String((staff ? email : full_name) || '').trim());
-      const matches = rows.filter((r) => verify(password, r.password_hash));
-      if (matches.length > 1 && !birth_date)
-        return res
-          .status(409)
-          .json({ error: 'Masukkan juga tanggal lahir untuk membedakan akun.', needsBirth: true });
-      const result = matches.filter((r) => !birth_date || r.birth_date === birth_date);
-      if (result.length !== 1)
-        return res.status(401).json({ error: 'Identitas atau kata sandi salah.' });
-      session(db, res, result[0].id);
-    });
-  }
+  router.post('/login-patient', (req, res) => {
+    const { full_name, password, birth_date } = req.body;
+    const cleanName = normalizeName(full_name);
+    const nameMatches = db
+      .prepare(
+        `SELECT u.id, u.full_name, u.birth_date, c.password_hash
+         FROM users u
+         LEFT JOIN credentials c ON u.id = c.user_id
+         WHERE u.role = 'patient'`,
+      )
+      .all()
+      .filter((r) => normalizeName(r.full_name).toLowerCase() === cleanName.toLowerCase());
+
+    if (nameMatches.length === 0) {
+      return res.status(401).json({
+        error: 'Akun pasien tidak ditemukan. Silakan klik Daftar sebagai pasien terlebih dahulu.',
+      });
+    }
+
+    const matches = nameMatches.filter((r) => r.password_hash && verify(password, r.password_hash));
+    if (matches.length === 0) {
+      if (nameMatches.every((r) => !r.password_hash)) {
+        return res.status(401).json({
+          error:
+            'Akun lama belum memiliki kata sandi. Minta kode aktivasi ke perawat lalu pilih Aktivasi akun lama.',
+        });
+      }
+      return res.status(401).json({ error: 'Nama lengkap atau kata sandi salah.' });
+    }
+    if (matches.length > 1 && !birth_date) {
+      return res
+        .status(409)
+        .json({ error: 'Masukkan juga tanggal lahir untuk membedakan akun.', needsBirth: true });
+    }
+    const result = matches.filter((r) => !birth_date || r.birth_date === birth_date);
+    if (result.length !== 1) {
+      return res
+        .status(401)
+        .json({ error: 'Nama lengkap, tanggal lahir, atau kata sandi salah.' });
+    }
+    return session(db, res, result[0].id, 200, req);
+  });
+
+  router.post('/login-staff', (req, res) => {
+    const { email, password } = req.body;
+    const rows = db
+      .prepare(
+        "SELECT id,password_hash FROM users JOIN credentials ON id=user_id WHERE role='staff' AND lower(trim(email))=lower(?)",
+      )
+      .all(String(email || '').trim());
+    const result = rows.filter((r) => verify(password, r.password_hash));
+    if (result.length !== 1) {
+      return res.status(401).json({ error: 'Email atau kata sandi petugas salah.' });
+    }
+    return session(db, res, result[0].id, 200, req);
+  });
   return router;
 }

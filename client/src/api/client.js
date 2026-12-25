@@ -58,6 +58,7 @@ export const api = {
     }),
   key: () => apiFetch('/api/push/key'),
   subscribe: (sub) => apiFetch('/api/push', { method: 'POST', body: JSON.stringify(sub) }),
+  testPush: () => apiFetch('/api/push/test', { method: 'POST' }),
   getPatientDashboard: (patientId) => apiFetch(`/api/patient/${patientId}/dashboard`),
 
   takeMedication: (patientId, notes = '', photo) =>

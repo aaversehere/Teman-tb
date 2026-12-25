@@ -1,6 +1,20 @@
 import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
+export const DEFAULT_STAFF_EMAIL = 'temantb2026@gmail.com';
+export const DEFAULT_STAFF_PASSWORD = 'Temantb123@';
 export const digest = (value) => createHash('sha256').update(value).digest('hex');
 export const validPassword = (p) => typeof p === 'string' && p.length >= 8 && p.length <= 128;
+export function cookieOptions(req = null) {
+  const isSecure =
+    Boolean(process.env.VERCEL) ||
+    Boolean(req?.secure) ||
+    req?.headers?.['x-forwarded-proto'] === 'https';
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecure,
+    maxAge: 30 * 24 * 60 * 60 * 1000,
+  };
+}
 export function hashPassword(password, salt = randomBytes(16).toString('hex')) {
   return (
     salt +
@@ -15,16 +29,15 @@ export function verify(password, hash) {
     Buffer.from(hashPassword(password, hash.split(':')[0])),
   );
 }
-export function session(db, res, id, status = 200) {
+export function session(db, res, id, status = 200, req = null) {
   const token = randomBytes(32).toString('hex');
   db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
-  db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(token), id, Date.now() + 86400000);
-  res.cookie('ttb', token, {
-    httpOnly: true,
-    sameSite: 'strict',
-    secure: Boolean(process.env.VERCEL) || process.env.NODE_ENV === 'production',
-    maxAge: 86400000,
-  });
+  db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(
+    digest(token),
+    id,
+    Date.now() + 30 * 86400000,
+  );
+  res.cookie('ttb', token, cookieOptions(req));
   res
     .status(status)
     .json({ user: db.prepare('SELECT id,full_name,role,clinic_id FROM users WHERE id=?').get(id) });
@@ -82,5 +95,77 @@ export function provisionStaff(db, accounts = JSON.parse(process.env.STAFF_ACCOU
         hash,
       );
     }
+  }
+}
+
+export function ensureDefaultStaff(db) {
+  const email = (process.env.STAFF_EMAIL || DEFAULT_STAFF_EMAIL).trim();
+  const password = process.env.STAFF_PASSWORD || DEFAULT_STAFF_PASSWORD;
+  const name = (process.env.STAFF_NAME || 'Perawat Poli TB').trim();
+  const clinicId = Number(process.env.STAFF_CLINIC_ID || 1);
+
+  const staffRows = db
+    .prepare(
+      `SELECT u.id, u.full_name, u.email, u.clinic_id, c.password_hash
+       FROM users u
+       LEFT JOIN credentials c ON c.user_id = u.id
+       WHERE u.role = 'staff'`,
+    )
+    .all();
+
+  if (
+    staffRows.length === 1 &&
+    staffRows[0].email?.toLowerCase() === email.toLowerCase() &&
+    staffRows[0].full_name === name &&
+    staffRows[0].clinic_id === clinicId &&
+    verify(password, staffRows[0].password_hash)
+  ) {
+    return;
+  }
+
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.prepare(
+      "DELETE FROM users WHERE role = 'staff' AND (email IS NULL OR lower(email) != lower(?))",
+    ).run(email);
+
+    const existing = db
+      .prepare('SELECT * FROM users WHERE lower(email) = lower(?)')
+      .get(email);
+    if (existing && existing.role !== 'staff') {
+      throw Error('Email sudah digunakan');
+    }
+
+    const id =
+      existing?.id ??
+      db
+        .prepare(
+          "INSERT INTO users(role,full_name,email,clinic_id,created_at) VALUES('staff',?,?,?,?)",
+        )
+        .run(name, email, clinicId, new Date().toISOString()).lastInsertRowid;
+
+    if (existing && (existing.clinic_id !== clinicId || existing.full_name !== name || existing.email !== email)) {
+      db.prepare('UPDATE users SET full_name=?,email=?,clinic_id=? WHERE id=?').run(
+        name,
+        email,
+        clinicId,
+        id,
+      );
+    }
+
+    const existingHash = db
+      .prepare('SELECT password_hash FROM credentials WHERE user_id=?')
+      .get(id)?.password_hash;
+    if (!existingHash || !verify(password, existingHash)) {
+      db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+      db.prepare('INSERT OR REPLACE INTO credentials(user_id,password_hash) VALUES(?,?)').run(
+        id,
+        hashPassword(password),
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
   }
 }

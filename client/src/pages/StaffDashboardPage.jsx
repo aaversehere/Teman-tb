@@ -19,20 +19,23 @@ function getTodayIso() {
   return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 }
 function elapsed(start) {
-  return start ? 1 + (Date.parse(getTodayIso()) - Date.parse(start)) / 86400000 : '';
+  if (!start || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return '';
+  return Math.max(1, Math.round((Date.parse(getTodayIso()) - Date.parse(start)) / 86400000) + 1);
 }
 function startFromDay(day) {
-  return day > 0 && day <= 100000
+  return Number.isInteger(day) && day > 0 && day <= 100000
     ? new Date(Date.parse(getTodayIso()) - (day - 1) * 86400000).toISOString().slice(0, 10)
     : '';
 }
 
 function createProfileControlForm(patient) {
+  const startDate = patient?.treatment_start_date || getTodayIso();
   return {
     full_name: patient?.full_name || '',
     birth_date: patient?.birth_date || '',
     phone: patient?.phone || '',
-    treatment_start_date: patient?.treatment_start_date || getTodayIso(),
+    treatment_start_date: startDate,
+    treatment_day: elapsed(startDate),
     total_target_days: patient?.total_target_days || 180,
     reminder_time: patient?.reminder_time || '07:00',
   };
@@ -57,6 +60,9 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
   // Tab 1: Profile & Treatment control form
   const [profileForm, setProfileForm] = useState(() => createProfileControlForm(null));
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // In-app evidence photo modal viewer
+  const [viewingPhoto, setViewingPhoto] = useState(null);
 
   // Tab 2: Manual OAT Medication Log form
   const [newOatDate, setNewOatDate] = useState(() => getTodayIso());
@@ -132,10 +138,24 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
     setSavingProfile(true);
     setModalError('');
     setModalNotice('');
+    const parsedDay = Number(profileForm.treatment_day);
+    const derivedStart =
+      profileForm.treatment_start_date ||
+      (Number.isInteger(parsedDay) && parsedDay >= 1 && parsedDay <= 100000
+        ? startFromDay(parsedDay)
+        : '');
+    if (!derivedStart) {
+      setModalError('Isi hari pengobatan atau tanggal mulai pengobatan yang valid.');
+      setSavingProfile(false);
+      return;
+    }
     try {
       const updated = await api.updateStaffPatient(detail.patient.id, {
-        ...profileForm,
-
+        full_name: profileForm.full_name,
+        birth_date: profileForm.birth_date,
+        phone: profileForm.phone,
+        reminder_time: profileForm.reminder_time,
+        treatment_start_date: derivedStart,
         total_target_days: Number(profileForm.total_target_days),
       });
       setDetail({ ...updated, needsActivation: detail.needsActivation });
@@ -664,9 +684,14 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                       </span>
                     </div>
                     <div>
+                      <strong>Hari Pengobatan:</strong> Hari ke-{detail.adherence.elapsedDays} /{' '}
+                      {detail.adherence.totalTargetDays} (Mulai:{' '}
+                      {detail.patient.treatment_start_date || '-'})
+                    </div>
+                    <div>
                       <strong>Progres Hari:</strong> {detail.adherence.takenCount} diminum dari{' '}
-                      {detail.adherence.trackedDays} hari berjalan (Target{' '}
-                      {detail.adherence.totalTargetDays} hari · Streak {detail.adherence.streak} hr)
+                      {detail.adherence.trackedDays} hari berjalan (Streak {detail.adherence.streak}{' '}
+                      hr)
                     </div>
                     <div>
                       <strong>Status Hari Ini:</strong>{' '}
@@ -737,13 +762,24 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                             min="1"
                             max="100000"
                             required
-                            value={elapsed(profileForm.treatment_start_date)}
-                            onChange={(e) =>
-                              setProfileForm({
-                                ...profileForm,
-                                treatment_start_date: startFromDay(Number(e.target.value)),
-                              })
-                            }
+                            value={profileForm.treatment_day}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                setProfileForm((prev) => ({ ...prev, treatment_day: '' }));
+                                return;
+                              }
+                              const n = Number(raw);
+                              if (Number.isInteger(n) && n >= 1 && n <= 100000) {
+                                setProfileForm((prev) => ({
+                                  ...prev,
+                                  treatment_day: raw,
+                                  treatment_start_date: startFromDay(n),
+                                }));
+                              } else {
+                                setProfileForm((prev) => ({ ...prev, treatment_day: raw }));
+                              }
+                            }}
                           />
                         </label>
                         <div className="field">
@@ -767,12 +803,14 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                             max={getTodayIso()}
                             className="input"
                             value={profileForm.treatment_start_date}
-                            onChange={(e) =>
-                              setProfileForm({
-                                ...profileForm,
-                                treatment_start_date: e.target.value,
-                              })
-                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setProfileForm((prev) => ({
+                                ...prev,
+                                treatment_start_date: val,
+                                treatment_day: elapsed(val),
+                              }));
+                            }}
                           />
                         </div>
 
@@ -922,13 +960,14 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                             <td>{log.notes || '-'}</td>
                             <td>
                               {log.has_photo ? (
-                                <a
-                                  href={'/api/evidence/' + log.id}
-                                  target="_blank"
-                                  rel="noreferrer"
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-sm"
+                                  style={{ width: 'auto' }}
+                                  onClick={() => setViewingPhoto(log)}
                                 >
-                                  Lihat foto
-                                </a>
+                                  Lihat Foto
+                                </button>
                               ) : (
                                 '—'
                               )}{' '}
@@ -950,6 +989,67 @@ export default function StaffDashboardPage({ staffUser, onLogout }) {
                   </div>
                 )}
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {viewingPhoto && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Foto bukti minum obat pasien"
+          onClick={() => setViewingPhoto(null)}
+        >
+          <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 800, fontSize: '1rem' }}>
+                  Bukti Selfie: {detail?.patient?.full_name || 'Pasien'}
+                </div>
+                <div className="muted" style={{ fontSize: '0.8rem' }}>
+                  {viewingPhoto.log_date}
+                  {viewingPhoto.taken_at
+                    ? ' · ' +
+                      new Date(viewingPhoto.taken_at).toLocaleString('id-ID', {
+                        timeZone: 'Asia/Jakarta',
+                      }) +
+                      ' WIB'
+                    : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup foto"
+                onClick={() => setViewingPhoto(null)}
+                style={{
+                  border: 'none',
+                  background: '#f1f5f9',
+                  borderRadius: 10,
+                  padding: 6,
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <img
+              src={`/api/evidence/${viewingPhoto.id}`}
+              alt={`Bukti minum obat ${viewingPhoto.log_date}`}
+              style={{ width: '100%', maxHeight: '62vh', objectFit: 'contain', borderRadius: 12 }}
+            />
+            {viewingPhoto.notes && (
+              <p className="muted" style={{ margin: '10px 0 0', fontSize: '0.84rem' }}>
+                Catatan: {viewingPhoto.notes}
+              </p>
             )}
           </div>
         </div>
